@@ -183,3 +183,18 @@ renv/local/
 # Ignore local documentation
 /docs/
 Thumbs.db
+
+# Additional R session files
+.RDataTmp
+.Rapp.history
+
+# Microsoft Office temporary files
+~$*
+
+# Internal manuscript review documents
+/review workflow comments.docx
+# Legacy GDC download manifest
+/MANIFEST.txt
+
+# Unused human genome reference
+/reference/infercnv_hg38_index_file.txt

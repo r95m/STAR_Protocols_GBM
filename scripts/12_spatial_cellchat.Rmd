@@ -61,10 +61,10 @@ set.seed(1234)
 spatial_assay <- "Spatial"
 
 singleR_column <- "predicted_spot_identity"
-malignancy_column <- "malignancy_annotation"
+malignancy_column <- "cnv_final_annotation"
 cellchat_group_column <- "CellChat_identity"
 
-malignant_label <- "Malignant-enriched"
+malignant_label <- "Putative malignant-enriched"
 uncertain_label <- "Uncertain"
 
 minimum_spots_per_group <- 10
@@ -123,9 +123,11 @@ dir.create(
 )
 
 
-input_file <- file.path(
-  processed_directory,
-  "spatial_tumor_final_infercnv_singleR.rds"
+input_file <- here::here(
+  "results",
+  "spatial",
+  "singleR",
+  "spatial_singleR_infercnv_integrated.rds"
 )
 
 cellchat_object_file <- file.path(
@@ -198,11 +200,10 @@ message(
 # Malignant-enriched inferCNV spots form their own signaling group.
 # Remaining spots retain their predominant SingleR identity.
 
-spatial_cellchat$CellChat_identity <- ifelse(
-  spatial_cellchat@meta.data[[malignancy_column]] == malignant_label,
-  malignant_label,
+# Use the final integrated SingleR + inferCNV identities
+spatial_cellchat$CellChat_identity <- factor(
   as.character(
-    spatial_cellchat@meta.data[[singleR_column]]
+    spatial_cellchat$integrated_spot_identity
   )
 )
 
@@ -1179,8 +1180,9 @@ cellchat_parameters <- data.frame(
 
   parameter = c(
     "spatial_assay",
+    "CellChat_identity_source",
     "SingleR_identity",
-    "malignancy_annotation",
+    "infercnv_annotation",
     "malignant_label",
     "minimum_spots_per_group",
     "maximum_spots_per_identity",
@@ -1197,9 +1199,10 @@ cellchat_parameters <- data.frame(
 
   value = c(
     spatial_assay,
-    singleR_column,
-    malignancy_column,
-    malignant_label,
+    "integrated_spot_identity",
+    "predicted_spot_identity",
+    "cnv_final_annotation",
+    "Putative malignant-enriched",
     minimum_spots_per_group,
     max_spots_per_identity,
     1234,

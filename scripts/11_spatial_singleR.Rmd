@@ -10,8 +10,9 @@ date: "2026-08-12"
 #==============================================================================
 
 # Purpose:
-#   Override SingleR identities for inferCNV malignant-enriched spots while
-#   retaining SingleR identities for all other spots.
+#   Run SingleR on spatial spots using the same celldex MouseRNAseqData
+#   reference as Module 04, then override putative malignant-enriched spots
+#   while retaining SingleR identities for all other spots.
 #
 #   Generate:
 #     1. Integrated annotation UMAP
@@ -25,6 +26,123 @@ date: "2026-08-12"
 # Integrated labels are stored in:
 #   integrated_spot_identity
 
+
+#------------------------------------------------------------------------------
+# 0. Load updated Module 10B object and run spatial SingleR
+#------------------------------------------------------------------------------
+
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(SingleR)
+  library(celldex)
+  library(SingleCellExperiment)
+  library(SummarizedExperiment)
+  library(Matrix)
+  library(dplyr)
+  library(ggplot2)
+  library(patchwork)
+  library(here)
+})
+
+input_file <- here::here(
+  "data", "processed", "spatial", "infercnv_normal_reference",
+  "spatial_infercnv_final_annotated.rds"
+)
+
+stopifnot(file.exists(input_file))
+spatial_singleR <- readRDS(input_file)
+
+# Use raw Spatial counts and log-normalize the SingleR query (scale factor 10,000).
+# This leaves the original Spatial and SCT assays unchanged.
+if (!"Spatial" %in% Seurat::Assays(spatial_singleR)) {
+  stop("Spatial assay not found in the Module 10B object.")
+}
+
+spatial_counts <- SeuratObject::GetAssayData(
+  spatial_singleR,
+  assay = "Spatial",
+  layer = "counts"
+)
+
+if (!identical(colnames(spatial_counts), colnames(spatial_singleR))) {
+  spatial_counts <- spatial_counts[, colnames(spatial_singleR), drop = FALSE]
+}
+
+spot_depth <- Matrix::colSums(spatial_counts)
+if (any(spot_depth == 0)) {
+  stop("Zero-count spatial spots found; check the Spatial assay.")
+}
+
+spatial_logcounts <- log1p(
+  spatial_counts %*% Matrix::Diagonal(x = 10000 / spot_depth)
+)
+
+# Matrix multiplication may drop dimnames; restore the verified input IDs.
+rownames(spatial_logcounts) <- rownames(spatial_counts)
+colnames(spatial_logcounts) <- colnames(spatial_counts)
+
+stopifnot(identical(
+  colnames(spatial_logcounts),
+  colnames(spatial_singleR)
+))
+
+spatial_sce <- SingleCellExperiment::SingleCellExperiment(
+  assays = list(logcounts = spatial_logcounts)
+)
+
+stopifnot(identical(
+  colnames(spatial_sce),
+  colnames(spatial_singleR)
+))
+
+mouse_reference <- celldex::MouseRNAseqData()
+
+shared_genes <- intersect(rownames(spatial_sce), rownames(mouse_reference))
+cat("Shared spatial-reference genes:", length(shared_genes), "\n")
+
+if (length(shared_genes) < 1000) {
+  stop("Fewer than 1,000 shared genes; check gene identifiers and species.")
+}
+
+# Match Module 04: MouseRNAseqData label.main, fine tuning and pruning.
+spatial_singleR_predictions <- SingleR::SingleR(
+  test = spatial_sce,
+  ref = mouse_reference,
+  labels = mouse_reference$label.main,
+  assay.type.test = "logcounts",
+  assay.type.ref = "logcounts",
+  fine.tune = TRUE,
+  prune = TRUE
+)
+
+spot_ids <- colnames(spatial_singleR)
+
+# SingleR preserves query column order. Restore IDs only if absent.
+stopifnot(nrow(spatial_singleR_predictions) == ncol(spatial_sce))
+if (is.null(rownames(spatial_singleR_predictions))) {
+  rownames(spatial_singleR_predictions) <- colnames(spatial_sce)
+}
+
+stopifnot(
+  !anyDuplicated(rownames(spatial_singleR_predictions)),
+  setequal(spot_ids, rownames(spatial_singleR_predictions))
+)
+
+spatial_singleR$predicted_spot_identity <- as.character(
+  spatial_singleR_predictions[spot_ids, "pruned.labels"]
+)
+
+# Retain the unpruned label separately; use Unassigned for pruned predictions.
+spatial_singleR$predicted_spot_identity[is.na(
+  spatial_singleR$predicted_spot_identity
+)] <- "Unassigned"
+
+spatial_singleR$predicted_spot_identity_unpruned <- as.character(
+  spatial_singleR_predictions[spot_ids, "labels"]
+)
+
+cat("Spatial SingleR predictions:\n")
+print(table(spatial_singleR$predicted_spot_identity, useNA = "ifany"))
 
 #------------------------------------------------------------------------------
 # 1. Output directories
@@ -61,9 +179,9 @@ dir.create(
 
 singleR_column <- "predicted_spot_identity"
 
-malignancy_column <- "malignancy_annotation"
+malignancy_column <- "cnv_final_annotation"
 
-malignant_label <- "Malignant-enriched"
+malignant_label <- "Putative malignant-enriched"
 
 integrated_column <- "integrated_spot_identity"
 
@@ -98,7 +216,8 @@ if (length(missing_columns) > 0) {
 # All other spots retain their SingleR-predicted identity.
 
 spatial_singleR[[integrated_column]] <- ifelse(
-  spatial_singleR@meta.data[[malignancy_column]] == malignant_label,
+  !is.na(spatial_singleR@meta.data[[malignancy_column]]) &
+    as.character(spatial_singleR@meta.data[[malignancy_column]]) == malignant_label,
   malignant_label,
   as.character(spatial_singleR@meta.data[[singleR_column]])
 )
@@ -141,7 +260,7 @@ write.csv(
 #------------------------------------------------------------------------------
 
 n_infercnv_malignant <- sum(
-  spatial_singleR@meta.data[[malignancy_column]] == malignant_label,
+  as.character(spatial_singleR@meta.data[[malignancy_column]]) == malignant_label,
   na.rm = TRUE
 )
 
@@ -572,6 +691,12 @@ integrated_object_file <- here::here(
 )
 
 
+# Save SingleR results alongside the integrated object for reproducibility.
+saveRDS(
+  spatial_singleR_predictions,
+  file.path(singleR_results_directory, "spatial_singleR_predictions.rds")
+)
+
 saveRDS(
   spatial_singleR,
   integrated_object_file,
@@ -594,7 +719,7 @@ message(
 
 message(
   n_integrated_malignant,
-  " malignant-enriched spots."
+  " putative malignant-enriched spots."
 )
 
 message(
@@ -607,4 +732,3 @@ message(
   integrated_object_file
 )
 ```
-

@@ -199,8 +199,8 @@ The spatial workflow includes:
 06 — Assembly and QC
 07 — Normalization and clustering
 08 — Cluster differential expression
-09 — inferCNV
-10 — Cancer-spot classification
+09 — Joint normal-reference inferCNV
+10 — CNV burden, concordance, and putative malignant-enriched spot classification
 11 — SingleR annotation
 12 — CellChat
 13 — CARD deconvolution
@@ -223,7 +223,7 @@ The accompanying STAR Protocols workflow explicitly retains raw count informatio
 
 # 3. SingleR reference data
 
-SingleR annotation is performed using reference expression datasets provided through the Bioconductor `celldex` ecosystem.
+SingleR annotation is performed using the mouse reference expression dataset provided by `celldex::MouseRNAseqData()`.
 
 The original study used a mouse bulk RNA-seq reference through CellDex/SingleR for cell-type assignment.
 
@@ -257,9 +257,9 @@ inferCNV requires:
 * chromosome and genomic-position information for genes
 * biologically appropriate reference groups
 
-The workflow constructs the required inferCNV inputs during Modules 09 and 10.
+Module 09 constructs the inferCNV inputs using raw spatial counts, with `Normal_Tissue` as the shared reference and all spots from the three tumor-bearing sections as observations. Module 10 uses the resulting inferCNV profiles to estimate CNV burden, assess chromosome-level concordance, and classify putative malignant-enriched spots. The normal reference has not been independently verified as uniformly diploid.
 
-Gene-position information should correspond to the species and gene identifiers used in the spatial dataset. The STAR Protocols manuscript identifies gene-position information as a required inferCNV input.
+Gene-position information should correspond to the species and gene identifiers used in the spatial dataset. The repository includes the mouse gene-position file `reference/mouse_GRCm38_genome_infercnv.txt`. Use the mouse gene-position resource specified in Module 09, rather than the human genome index.
 
 Generated inferCNV files and objects are workflow outputs and should not normally be committed to GitHub.
 
@@ -283,7 +283,7 @@ Module 13 — Spatial cell-type deconvolution with CARD
 
 The original study similarly used the mouse GBM single-cell dataset as a reference for CARD spatial deconvolution.
 
-Users running the complete workflow from raw data do not need to manually supply a separate CARD reference object.
+Users running the complete workflow from raw data do not need to manually supply a separate CARD reference object. No malignant-cell population was confidently identified in the retained annotated single-cell dataset. CARD estimates proportions of represented reference cell types and cannot reliably quantify malignant-cell fractions or independently validate inferCNV classifications.
 
 ---
 
@@ -291,7 +291,7 @@ Users running the complete workflow from raw data do not need to manually supply
 
 ## Source
 
-Module 14 performs independent human GBM validation using TCGA-GBM bulk RNA-seq and clinical data.
+Module 14 performs exploratory analysis of PRKCD-associated molecular and clinical patterns using human TCGA-GBM bulk RNA-seq and clinical data. This analysis does not independently validate mouse spatial classifications or treatment effects.
 
 The original study used TCGA GBM mRNA-seq data obtained through UCSC Xena.
 
@@ -301,7 +301,7 @@ The current STAR Protocols workflow retrieves these datasets programmatically us
 UCSCXenaTools
 ```
 
-Therefore, users generally do **not** need to manually download TCGA files before running Module 14.
+Therefore, users generally do **not** need to manually download TCGA files before running Module 14. A separate GDC download manifest is not required by the current analysis scripts.
 
 ## Data retrieved
 
@@ -389,7 +389,7 @@ results/
 figures/
 ```
 
-while allowing documentation files and placeholder files to remain tracked.
+The ignore rules include exceptions for selected documentation and placeholder files.
 
 Users should acquire the required public data independently and follow the accession-specific data-use terms associated with the original repositories.
 
@@ -448,7 +448,7 @@ GSE298689
 Spatial mouse GBM BioProject:
 PRJNA914489
 
-Human validation:
+Exploratory human GBM analysis:
 TCGA-GBM via UCSC Xena
 ```
 

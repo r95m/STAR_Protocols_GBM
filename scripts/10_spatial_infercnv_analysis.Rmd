@@ -1,0 +1,2184 @@
+# Module 10 — Joint normal-reference inferCNV diagnostics
+
+```{r}
+# ==============================================================================
+# MODULE 10 — SPATIAL inferCNV DIAGNOSTICS | NORMAL-TISSUE REFERENCE
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(SeuratObject)
+  library(infercnv)
+  library(dplyr)
+  library(ggplot2)
+  library(patchwork)
+  library(here)
+})
+
+# ------------------------------------------------------------------------------
+# 1. Settings and directories
+# ------------------------------------------------------------------------------
+
+normal_sample <- "Normal_Tissue"
+tumor_samples <- c(
+  "Niacin_Treatment",
+  "Vehicle_1",
+  "Vehicle_2"
+)
+all_samples <- c(normal_sample, tumor_samples)
+sample_titles <- c(
+  Normal_Tissue = "Normal tissue",
+  Niacin_Treatment = "Niacin B5",
+  Vehicle_1 = "Vehicle C5",
+  Vehicle_2 = "Vehicle D5"
+)
+image_names <- c(
+  Niacin_Treatment = "Niacin2_B5",
+  Vehicle_1 = "Vehicle1_C5",
+  Vehicle_2 = "Vehicle2_D5"
+)
+threshold_quantile <- 0.99
+cnv_z_limits <- c(-3, 3)
+status_colors <- c(
+  "CNV-high candidate" = "#F8766D",
+  "CNV-low" = "#619CFF",
+  "Normal reference" = "#30B85A"
+)
+processed_dir <- here::here(
+  "data", "processed", "spatial"
+)
+input_file <- file.path(
+  processed_dir, "spatial_integrated_clustered_seurat.rds"
+)
+infercnv_file <- file.path(
+  processed_dir, "infercnv_normal_reference",
+  "joint_normal_reference_infercnv_result.rds"
+)
+metadata_file <- file.path(
+  processed_dir, "infercnv_normal_reference",
+  "joint_infercnv_spot_metadata.csv"
+)
+output_dir <- here::here(
+  "results", "spatial",
+  "infercnv_normal_reference", "diagnostics"
+)
+figure_dir <- here::here(
+  "figures", "spatial",
+  "infercnv_normal_reference", "diagnostics"
+)
+object_dir <- file.path(
+  processed_dir, "infercnv_normal_reference"
+)
+for (p in c(output_dir, figure_dir, object_dir)) {
+  dir.create(p, recursive = TRUE, showWarnings = FALSE)
+}
+
+save_plot <- function(p, filename, width = 12, height = 6) {
+  print(p)
+  ggplot2::ggsave(
+    file.path(figure_dir, filename),
+    p, width = width, height = height,
+    dpi = 600, bg = "white"
+  )
+
+  ggplot2::ggsave(
+    file.path(figure_dir, sub("\\.png$", ".pdf", filename)),
+    p, width = width, height = height, bg = "white"
+  )
+}
+
+# ------------------------------------------------------------------------------
+# 2. Load joint inferCNV and spatial metadata
+# ------------------------------------------------------------------------------
+
+stopifnot(
+  file.exists(input_file),
+  file.exists(infercnv_file),
+  file.exists(metadata_file)
+)
+spatial <- readRDS(input_file)
+cnv <- readRDS(infercnv_file)
+meta09b <- read.csv(
+  metadata_file,
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+stopifnot(
+  all(c("spot", "sample", "infercnv_group") %in% names(meta09b)),
+  !anyDuplicated(meta09b$spot),
+  !anyDuplicated(colnames(cnv@expr.data))
+)
+
+# Match to the actual inferCNV output; inferCNV may filter genes or spots.
+spots <- intersect(colnames(cnv@expr.data), meta09b$spot)
+spots <- intersect(spots, colnames(spatial))
+if (!length(spots)) {
+  stop("No inferCNV spot barcodes match Seurat and Module 09B metadata.")
+}
+meta <- meta09b[match(spots, meta09b$spot), , drop = FALSE]
+stopifnot(
+  identical(meta$spot, spots),
+  all(meta$sample %in% all_samples)
+)
+
+# ------------------------------------------------------------------------------
+# 3. Score ALL spots using the joint inferCNV expression matrix
+# ------------------------------------------------------------------------------
+
+expr <- cnv@expr.data[, spots, drop = FALSE]
+meta$infercnv_score <- colMeans(abs(expr - 1), na.rm = TRUE)
+reference_scores <- meta$infercnv_score[meta$sample == normal_sample]
+if (length(reference_scores) < 2L || !all(is.finite(reference_scores))) {
+  stop("Normal reference scores are missing or invalid.")
+}
+reference_mean <- mean(reference_scores)
+reference_sd <- sd(reference_scores)
+if (!is.finite(reference_sd) || reference_sd <= 0) {
+  stop("Normal reference score variance must be positive.")
+}
+threshold <- unname(quantile(reference_scores, threshold_quantile))
+meta$infercnv_zscore <- (meta$infercnv_score - reference_mean) / reference_sd
+meta$infercnv_threshold <- threshold
+meta$infercnv_input_group <- ifelse(
+  meta$sample == normal_sample,
+  "reference",
+  "observation"
+)
+meta$infercnv_status <- ifelse(
+  meta$infercnv_score > threshold,
+  "CNV-high",
+  "CNV-low"
+)
+meta$cnv_diagnostic_label <- ifelse(
+  meta$sample == normal_sample, "Normal reference",
+  ifelse(
+    meta$infercnv_status == "CNV-high",
+    "CNV-high candidate",
+    "CNV-low"
+  )
+)
+meta$cnv_diagnostic_label <- factor(
+  meta$cnv_diagnostic_label,
+  levels = names(status_colors)
+)
+meta$sample_label <- factor(
+  sample_titles[meta$sample],
+  levels = sample_titles[all_samples]
+)
+
+# Original cluster 6 is retained only for an independent diagnostic comparison.
+cluster_candidates <- c("spatial_cluster", "seurat_clusters")
+cluster_col <- cluster_candidates[cluster_candidates %in% colnames(spatial@meta.data)][1]
+if (!is.na(cluster_col)) {
+  meta$original_cluster6 <- ifelse(
+    as.character(spatial@meta.data[meta$spot, cluster_col]) == "6",
+    "Cluster 6", "Other clusters"
+  )
+} else {
+  message("No original cluster column found; skipping cluster 6 diagnostic.")
+}
+
+write.csv(
+  meta,
+  file.path(
+    output_dir,
+    "joint_normal_reference_spot_scores.csv"
+  ),
+  row.names = FALSE
+)
+summary <- meta %>%
+  group_by(sample, sample_label, infercnv_input_group) %>%
+  summarise(
+    spots = n(),
+    median_burden = median(infercnv_score),
+    mean_burden = mean(infercnv_score),
+    cnv_high = sum(infercnv_status == "CNV-high"),
+    percent_high = 100 * cnv_high / spots,
+    .groups = "drop"
+  )
+print(summary)
+write.csv(
+  summary,
+  file.path(output_dir, "joint_infercnv_score_summary.csv"),
+  row.names = FALSE
+)
+write.csv(
+  data.frame(
+    reference_mean,
+    reference_sd,
+    threshold,
+    threshold_quantile,
+    reference_spots = length(reference_scores)
+  ),
+  file.path(output_dir, "joint_infercnv_reference_threshold.csv"),
+  row.names = FALSE
+)
+
+# Save an annotated object for Module 10 follow-up.
+# Subsetting to scored spots preserves the original spatial images/reductions.
+spatial_10b <- subset(spatial, cells = spots)
+for (nm in c(
+  "infercnv_score", "infercnv_zscore", "infercnv_threshold",
+  "infercnv_input_group", "infercnv_status", "cnv_diagnostic_label"
+)) {
+  vals <- meta[[nm]]
+  names(vals) <- meta$spot
+  spatial_10b[[paste0("normalref_", nm)]] <- vals[colnames(spatial_10b)]
+}
+saveRDS(
+  spatial_10b,
+  file.path(
+    object_dir,
+    "spatial_infercnv_normal_reference_annotated.rds"
+  )
+)
+
+# ------------------------------------------------------------------------------
+# 4. Burden distributions: normal reference versus tumor slides
+# ------------------------------------------------------------------------------
+
+p_burden <- ggplot(
+  meta,
+  aes(
+    x = sample_label,
+    y = infercnv_score,
+    fill = infercnv_input_group
+  )
+) +
+  geom_violin(trim = TRUE, alpha = 0.7) +
+  geom_boxplot(
+    width = 0.15,
+    outlier.shape = NA,
+    fill = "white"
+  ) +
+  geom_hline(yintercept = threshold, linetype = "dashed") +
+  scale_fill_manual(values = c(reference = "#30B85A", observation = "#F8766D")) +
+  labs(
+    title = "Joint inferCNV burden by slide",
+    subtitle = "Dashed line = normal-reference 99th percentile",
+    x = NULL,
+    y = "inferCNV burden",
+    fill = "Input group"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+save_plot(
+  p_burden,
+  "01_joint_infercnv_burden_by_slide.png",
+  11,
+  6
+)
+
+# ------------------------------------------------------------------------------
+# 5. Spatial maps: continuous CNV burden and diagnostic labels
+# ------------------------------------------------------------------------------
+
+spatial_score_plots <- list()
+spatial_label_plots <- list()
+for (s in tumor_samples) {
+  cells_s <- meta$spot[meta$sample == s]
+  obj <- subset(spatial_10b, cells = cells_s)
+  img <- image_names[[s]]
+  if (!img %in% Images(obj)) {
+    stop("Spatial image missing: ", img)
+  }
+
+  p_score <- SpatialFeaturePlot(
+    obj,
+    images = img,
+    features = "normalref_infercnv_zscore"
+  ) +
+    scale_fill_gradientn(
+      colors = c("#2166AC", "#FEE08B", "#B2182B"),
+      limits = cnv_z_limits,
+      oob = scales::squish
+    ) +
+    labs(title = paste(sample_titles[[s]], "— normal-reference CNV burden"))
+
+  p_label <- SpatialDimPlot(
+    obj,
+    images = img,
+    group.by = "normalref_cnv_diagnostic_label"
+  ) +
+    scale_fill_manual(values = status_colors, drop = FALSE) +
+    labs(title = paste(sample_titles[[s]], "— CNV diagnostic classification"))
+  spatial_score_plots[[s]] <- p_score
+  spatial_label_plots[[s]] <- p_label
+  save_plot(
+    p_score,
+    paste0("02_", s, "_spatial_zscore.png"),
+    7,
+    7
+  )
+  save_plot(
+    p_label,
+    paste0("03_", s, "_spatial_classification.png"),
+    7,
+    7
+  )
+}
+save_plot(
+  wrap_plots(spatial_score_plots, nrow = 1),
+  "02_spatial_infercnv_zscore_overview.png",
+  19, 7
+)
+save_plot(
+  wrap_plots(spatial_label_plots, nrow = 1),
+  "03_spatial_infercnv_classification_overview.png",
+  19, 7
+)
+
+# ------------------------------------------------------------------------------
+# 6. Global UMAP diagnostics (existing UMAP; no new integration)
+# ------------------------------------------------------------------------------
+
+if ("umap" %in% Reductions(spatial_10b)) {
+  um <- as.data.frame(Embeddings(spatial_10b, "umap")[, 1:2, drop = FALSE])
+  names(um) <- c("UMAP_1", "UMAP_2")
+  um$spot <- rownames(um)
+  um <- dplyr::left_join(um, meta, by = "spot")
+  p_um_z <- ggplot(
+    um,
+    aes(UMAP_1, UMAP_2, color = infercnv_zscore)
+  ) +
+    geom_point(size = 0.35) +
+    coord_equal() +
+    scale_color_gradientn(
+      colors = c("#2166AC", "#FEE08B", "#B2182B"),
+      limits = cnv_z_limits,
+      oob = scales::squish
+    ) +
+    labs(
+      title = "Reference-standardized inferCNV burden",
+      color = "Z-score"
+    ) +
+    theme_classic(
+      base_size = 13,
+      strip.text = element_text(face = "bold"),
+      plot.title = element_text(face = "bold")
+    )
+  p_um_label <- ggplot(
+    um,
+    aes(UMAP_1, UMAP_2, color = cnv_diagnostic_label)
+  ) +
+    geom_point(size = 0.35) +
+    coord_equal() +
+    scale_color_manual(values = status_colors, drop = FALSE) +
+    labs(
+      title = "Normal-reference inferCNV diagnostic classification",
+      color = NULL
+    ) +
+    theme_classic(base_size = 13)
+  save_plot(
+    p_um_z,
+    "04_UMAP_infercnv_reference_zscore.png",
+    10,
+    7
+  )
+  save_plot(
+    p_um_label,
+    "05_UMAP_infercnv_diagnostic_classification.png",
+    10,
+    7
+  )
+} else {
+  message("UMAP reduction absent: skipping UMAP diagnostics.")
+}
+
+# ------------------------------------------------------------------------------
+# 7. Burden by diagnostic classification and sample composition
+# ------------------------------------------------------------------------------
+
+tumor_meta <- meta %>% filter(sample %in% tumor_samples)
+p_class_burden <- ggplot(
+  tumor_meta,
+  aes(
+    cnv_diagnostic_label,
+    infercnv_score,
+    fill = cnv_diagnostic_label
+  )
+) +
+  geom_violin(trim = TRUE, alpha = 0.75) +
+  geom_boxplot(
+    width = 0.16,
+    outlier.shape = NA,
+    fill = "white"
+  ) +
+  geom_hline(yintercept = threshold, linetype = "dashed") +
+  facet_wrap(~sample_label, nrow = 1) +
+  scale_fill_manual(values = status_colors, drop = FALSE) +
+  labs(
+    title = "inferCNV burden across diagnostic classes",
+    subtitle = "Descriptive only: classes are defined using this burden threshold",
+    x = NULL,
+    y = "inferCNV burden",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+save_plot(
+  p_class_burden,
+  "06_infercnv_burden_by_classification.png",
+  14,
+  5
+)
+
+composition <- tumor_meta %>%
+  count(
+    sample_label,
+    cnv_diagnostic_label,
+    name = "spots"
+  ) %>%
+  group_by(sample_label) %>%
+  mutate(percent = 100 * spots / sum(spots)) %>%
+  ungroup()
+write.csv(
+  composition,
+  file.path(output_dir, "classification_composition.csv"),
+  row.names = FALSE
+)
+p_comp <- ggplot(
+  composition,
+  aes(sample_label, percent, fill = cnv_diagnostic_label)
+) +
+  geom_col(width = 0.7) +
+  scale_fill_manual(values = status_colors, drop = FALSE) +
+  labs(
+    title = "CNV diagnostic composition by tumor slide",
+    x = NULL,
+    y = "Spots (%)",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "top")
+save_plot(
+  p_comp,
+  "07_infercnv_classification_composition.png",
+  9,
+  6
+)
+
+# ------------------------------------------------------------------------------
+# 8. Chromosome-level inferred dosage relative to normal reference
+# ------------------------------------------------------------------------------
+
+gene_order <- cnv@gene_order
+if (!"chr" %in% colnames(gene_order)) {
+  stop("inferCNV gene order has no 'chr' column.")
+}
+common_genes <- intersect(rownames(expr), rownames(gene_order))
+chr <- as.character(gene_order[common_genes, "chr"])
+keep <- chr %in% paste0("chr", 1:19)
+common_genes <- common_genes[keep]
+chr <- chr[keep]
+if (!length(common_genes)) {
+  stop("No autosomal genes available for chromosome dosage plot.")
+}
+normal_spots <- meta$spot[meta$sample == normal_sample]
+ref_gene_mean <- rowMeans(
+  expr[common_genes, normal_spots, drop = FALSE],
+  na.rm = TRUE
+)
+chromosome_results <- lapply(tumor_samples, function(s) {
+  tumor_spots <- meta$spot[meta$sample == s]
+  tumor_gene_mean <- rowMeans(
+    expr[common_genes, tumor_spots, drop = FALSE],
+    na.rm = TRUE
+  )
+  data.frame(
+    sample = sample_titles[[s]],
+    chromosome = chr,
+    dosage_delta = tumor_gene_mean - ref_gene_mean
+  ) %>%
+    group_by(sample, chromosome) %>%
+    summarise(
+      mean_dosage_delta = mean(dosage_delta, na.rm = TRUE),
+      n_genes = n(),
+      .groups = "drop"
+    )
+})
+chromosome_summary <- bind_rows(chromosome_results)
+chromosome_summary$chromosome <- factor(
+  chromosome_summary$chromosome,
+  levels = paste0("chr", 1:19)
+)
+chromosome_summary$sample <- factor(
+  chromosome_summary$sample,
+  levels = sample_titles[tumor_samples]
+)
+write.csv(
+  chromosome_summary,
+  file.path(output_dir, "chromosome_CNV_dosage_summary.csv"),
+  row.names = FALSE
+)
+lim <- max(
+  abs(chromosome_summary$mean_dosage_delta),
+  na.rm = TRUE
+)
+if (!is.finite(lim) || lim == 0) {
+  lim <- 1e-6
+}
+p_chr <- ggplot(
+  chromosome_summary,
+  aes(
+    chromosome,
+    sample,
+    fill = mean_dosage_delta
+  )
+) +
+  geom_tile(color = "white", linewidth = 0.5) +
+  scale_fill_gradient2(
+    low = "#2166AC",
+    mid = "#F7F7F7",
+    high = "#B2182B",
+    midpoint = 0,
+    limits = c(-lim, lim)
+  ) +
+  labs(
+    title = "Chromosome-level inferred CNV dosage",
+    subtitle = "All tumor spots relative to the shared normal-tissue reference",
+    x = "Chromosome",
+    y = NULL,
+    fill = "CNV dosage\nΔ"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid = element_blank(),
+    plot.title = element_text(face = "bold")
+  )
+save_plot(
+  p_chr,
+  "08_chromosome_CNV_dosage_heatmap.png",
+  14, 5
+)
+
+# ------------------------------------------------------------------------------
+# 9. Original cluster 6 comparison (diagnostic only)
+# ------------------------------------------------------------------------------
+
+if ("original_cluster6" %in% names(tumor_meta)) {
+
+  p_cluster <- ggplot(
+    tumor_meta,
+    aes(
+      original_cluster6,
+      infercnv_score,
+      fill = original_cluster6
+    )
+  ) +
+    geom_violin(
+      trim = TRUE,
+      alpha = 0.75
+    ) +
+    geom_boxplot(
+      width = 0.16,
+      fill = "white",
+      outlier.shape = NA
+    ) +
+    geom_hline(
+      yintercept = threshold,
+      linetype = "dashed"
+    ) +
+    facet_wrap(
+      ~sample_label,
+      nrow = 1
+    ) +
+    scale_fill_manual(
+      values = c(
+        "Cluster 6" = "#F8766D",
+        "Other clusters" = "#00BFC4"
+      )
+    ) +
+    labs(
+      title = "Normal-reference CNV burden: original cluster 6 versus other spots",
+      x = NULL,
+      y = "inferCNV burden",
+      fill = NULL
+    ) +
+    theme_bw(base_size = 12) +
+    theme(
+      legend.position = "top",
+      strip.text = element_text(face = "bold"),
+      plot.title = element_text(face = "bold")
+    )
+
+  save_plot(
+    p_cluster,
+    "09_cluster6_vs_other_spots_burden.png",
+    14, 5
+  )
+
+  cluster_summary <- tumor_meta %>%
+    group_by(
+      sample,
+      original_cluster6
+    ) %>%
+    summarise(
+      spots = n(),
+      cnv_high = sum(infercnv_status == "CNV-high"),
+      percent_high = 100 * cnv_high / spots,
+      median_burden = median(infercnv_score),
+      .groups = "drop"
+    )
+
+  print(cluster_summary)
+
+  write.csv(
+    cluster_summary,
+    file.path(
+      output_dir,
+      "cluster6_vs_other_spots_summary.csv"
+    ),
+    row.names = FALSE
+  )
+}
+
+```
+
+```{r}
+# ==============================================================================
+# MODULE 10 — CNV-HIGH SPOTS INSIDE VS OUTSIDE CLUSTER 6
+# Normal-tissue reference | 99th-percentile threshold
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(ggplot2)
+})
+
+# ------------------------------------------------------------------------------
+# 1. Settings and metadata
+# ------------------------------------------------------------------------------
+
+compare_dir <- file.path(output_dir, "cluster6_comparison")
+dir.create(compare_dir, recursive = TRUE, showWarnings = FALSE)
+
+cluster_colors <- c(
+  "Cluster 6" = "#F8766D",
+  "Other clusters" = "#619CFF"
+)
+
+stopifnot(
+  all(c(
+    "spot", "sample", "sample_label", "infercnv_score",
+    "infercnv_status", "original_cluster6"
+  ) %in% names(meta))
+)
+
+compare_meta <- meta %>%
+  filter(
+    sample %in% tumor_samples,
+    !is.na(original_cluster6),
+    is.finite(infercnv_score)
+  ) %>%
+  mutate(
+    original_cluster6 = factor(
+      original_cluster6,
+      levels = c("Cluster 6", "Other clusters")
+    )
+  )
+
+cnv_high <- compare_meta %>%
+  filter(infercnv_status == "CNV-high")
+
+cat("Total CNV-high spots:", nrow(cnv_high), "\n")
+
+# ------------------------------------------------------------------------------
+# 2. CNV-high enrichment in cluster 6
+# ------------------------------------------------------------------------------
+
+cluster_summary <- compare_meta %>%
+  group_by(sample_label, original_cluster6) %>%
+  summarise(
+    total_spots = n(),
+    cnv_high_spots = sum(infercnv_status == "CNV-high"),
+    percent_high = 100 * cnv_high_spots / total_spots,
+    median_burden = median(infercnv_score),
+    .groups = "drop"
+  )
+
+print(cluster_summary)
+
+write.csv(
+  cluster_summary,
+  file.path(compare_dir, "01_cluster6_CNV_high_summary.csv"),
+  row.names = FALSE
+)
+
+p_enrichment <- ggplot(
+  cluster_summary,
+  aes(original_cluster6, percent_high, fill = original_cluster6)
+) +
+  geom_col(width = 0.65, color = "grey30") +
+  facet_wrap(~sample_label, nrow = 1) +
+  scale_fill_manual(values = cluster_colors) +
+  labs(
+    title = "CNV-high enrichment in spatial cluster 6",
+    subtitle = "Percentage of spots exceeding the normal-reference 99th percentile",
+    x = NULL,
+    y = "CNV-high spots (%)"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+
+save_plot(
+  p_enrichment,
+  "10_cluster6_CNV_high_enrichment.png",
+  12, 5
+)
+
+# ------------------------------------------------------------------------------
+# 3. Compare CNV burden among CNV-high spots
+# ------------------------------------------------------------------------------
+
+burden_summary <- cnv_high %>%
+  group_by(sample_label, original_cluster6) %>%
+  summarise(
+    n_spots = n(),
+    median_burden = median(infercnv_score),
+    mean_burden = mean(infercnv_score),
+    .groups = "drop"
+  )
+
+print(burden_summary)
+
+p_burden <- ggplot(
+  cnv_high,
+  aes(
+    original_cluster6,
+    infercnv_score,
+    fill = original_cluster6
+  )
+) +
+  geom_violin(trim = TRUE, alpha = 0.75) +
+  geom_boxplot(
+    width = 0.16,
+    fill = "white",
+    outlier.shape = NA
+  ) +
+  facet_wrap(~sample_label, nrow = 1) +
+  scale_fill_manual(values = cluster_colors) +
+  labs(
+    title = "CNV burden inside versus outside cluster 6",
+    subtitle = "CNV-high spots only",
+    x = NULL,
+    y = "inferCNV burden"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+
+save_plot(
+  p_burden,
+  "11_cluster6_CNV_high_burden.png",
+  12, 5
+)
+
+# ------------------------------------------------------------------------------
+# 4. Statistical comparison
+# ------------------------------------------------------------------------------
+
+burden_tests <- cnv_high %>%
+  group_by(sample_label) %>%
+  group_modify(~ {
+
+    inside <- .x$infercnv_score[
+      .x$original_cluster6 == "Cluster 6"
+    ]
+
+    outside <- .x$infercnv_score[
+      .x$original_cluster6 == "Other clusters"
+    ]
+
+    tibble(
+      n_inside = length(inside),
+      n_outside = length(outside),
+      median_inside = if (length(inside)) median(inside) else NA_real_,
+      median_outside = if (length(outside)) median(outside) else NA_real_,
+      p_value = if (length(inside) >= 2 && length(outside) >= 2) {
+        wilcox.test(inside, outside, exact = FALSE)$p.value
+      } else {
+        NA_real_
+      }
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(p_adj = p.adjust(p_value, method = "BH"))
+
+print(burden_tests)
+
+write.csv(
+  burden_tests,
+  file.path(compare_dir, "02_cluster6_burden_tests.csv"),
+  row.names = FALSE
+)
+
+# ------------------------------------------------------------------------------
+# 5. Chromosome-level CNV profiles
+# ------------------------------------------------------------------------------
+
+gene_order <- cnv@gene_order
+
+common_genes <- intersect(
+  rownames(expr),
+  rownames(gene_order)
+)
+
+chr <- as.character(gene_order[common_genes, "chr"])
+
+keep <- chr %in% paste0("chr", 1:19)
+
+common_genes <- common_genes[keep]
+chr <- chr[keep]
+
+# Average inferCNV expression relative to the normal reference
+normal_spots <- meta$spot[meta$sample == normal_sample]
+
+ref_mean <- rowMeans(
+  expr[common_genes, normal_spots, drop = FALSE],
+  na.rm = TRUE
+)
+
+chr_results <- lapply(tumor_samples, function(s) {
+
+  sample_meta <- cnv_high %>%
+    filter(sample == s)
+
+  lapply(c("Cluster 6", "Other clusters"), function(group) {
+
+    group_spots <- sample_meta$spot[
+      sample_meta$original_cluster6 == group
+    ]
+
+    if (!length(group_spots)) return(NULL)
+
+    gene_mean <- rowMeans(
+      expr[common_genes, group_spots, drop = FALSE],
+      na.rm = TRUE
+    )
+
+    data.frame(
+      sample = sample_titles[[s]],
+      region = group,
+      chromosome = chr,
+      dosage_delta = gene_mean - ref_mean
+    ) %>%
+      group_by(sample, region, chromosome) %>%
+      summarise(
+        mean_dosage_delta = mean(dosage_delta, na.rm = TRUE),
+        .groups = "drop"
+      )
+  }) %>%
+    bind_rows()
+}) %>%
+  bind_rows()
+
+chr_results$chromosome <- factor(
+  chr_results$chromosome,
+  levels = paste0("chr", 1:19)
+)
+
+chr_results$region <- factor(
+  chr_results$region,
+  levels = c("Cluster 6", "Other clusters")
+)
+
+write.csv(
+  chr_results,
+  file.path(
+    compare_dir,
+    "03_cluster6_chromosome_CNV_profiles.csv"
+  ),
+  row.names = FALSE
+)
+
+lim <- max(abs(chr_results$mean_dosage_delta), na.rm = TRUE)
+
+p_chr <- ggplot(
+  chr_results,
+  aes(chromosome, region, fill = mean_dosage_delta)
+) +
+  geom_tile(color = "white", linewidth = 0.4) +
+  facet_wrap(~sample, ncol = 1) +
+  scale_fill_gradient2(
+    low = "#2166AC",
+    mid = "white",
+    high = "#B2182B",
+    midpoint = 0,
+    limits = c(-lim, lim)
+  ) +
+  labs(
+    title = "Chromosome-level CNV profiles of CNV-high spots",
+    subtitle = "Cluster 6 versus other clusters | Shared normal-tissue reference",
+    x = "Chromosome",
+    y = NULL,
+    fill = "CNV dosage\nΔ"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+save_plot(
+  p_chr,
+  "12_cluster6_chromosome_CNV_comparison.png",
+  14, 8
+)
+
+message("Cluster 6 CNV-high comparison complete.")
+```
+
+```{r}
+# ==============================================================================
+# MODULE 10 — CHROMOSOME-LEVEL CNV PROFILE CONCORDANCE
+# Cluster 6 versus other clusters | Leave-one-slide-out reference
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(patchwork)
+  library(here)
+})
+
+# ------------------------------------------------------------------------------
+# 1. Settings
+# ------------------------------------------------------------------------------
+
+stopifnot(
+  exists("cnv"),
+  exists("meta"),
+  exists("spatial_10b")
+)
+
+tumor_samples <- c(
+  "Niacin_Treatment",
+  "Vehicle_1",
+  "Vehicle_2"
+)
+
+sample_titles <- c(
+  Niacin_Treatment = "Niacin B5",
+  Vehicle_1 = "Vehicle C5",
+  Vehicle_2 = "Vehicle D5"
+)
+
+image_names <- c(
+  Niacin_Treatment = "Niacin2_B5",
+  Vehicle_1 = "Vehicle1_C5",
+  Vehicle_2 = "Vehicle2_D5"
+)
+
+group_colors <- c(
+  "Cluster 6" = "#F8766D",
+  "Other clusters" = "#619CFF"
+)
+
+output_dir <- here::here(
+  "results", "spatial",
+  "infercnv_normal_reference",
+  "diagnostics", "concordance"
+)
+
+figure_dir <- here::here(
+  "figures", "spatial",
+  "infercnv_normal_reference",
+  "diagnostics", "concordance"
+)
+
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(figure_dir, recursive = TRUE, showWarnings = FALSE)
+
+save_concordance_plot <- function(
+  p,
+  filename,
+  width = 12,
+  height = 6
+) {
+
+  print(p)
+
+  ggsave(
+    file.path(figure_dir, paste0(filename, ".png")),
+    p, width = width, height = height,
+    dpi = 600, bg = "white"
+  )
+
+  ggsave(
+    file.path(figure_dir, paste0(filename, ".pdf")),
+    p, width = width, height = height,
+    bg = "white"
+  )
+}
+
+# ------------------------------------------------------------------------------
+# 2. Prepare Module 10 metadata
+# ------------------------------------------------------------------------------
+
+required_cols <- c(
+  "spot",
+  "sample",
+  "infercnv_score",
+  "infercnv_status",
+  "original_cluster6"
+)
+
+stopifnot(all(required_cols %in% names(meta)))
+
+meta_concordance <- meta %>%
+  filter(sample %in% tumor_samples) %>%
+  mutate(
+    original_cluster6 = factor(
+      original_cluster6,
+      levels = c("Cluster 6", "Other clusters")
+    ),
+    sample_label = factor(
+      sample_titles[sample],
+      levels = sample_titles[tumor_samples]
+    )
+  )
+
+stopifnot(!anyDuplicated(meta_concordance$spot))
+
+cat("Tumor spots:", nrow(meta_concordance), "\n")
+
+print(
+  meta_concordance %>%
+    dplyr::count(
+      sample_label,
+      original_cluster6,
+      infercnv_status
+    )
+)
+
+# ------------------------------------------------------------------------------
+# 3. Calculate chromosome-level CNV profiles for every spot
+# ------------------------------------------------------------------------------
+
+gene_order <- cnv@gene_order
+
+stopifnot("chr" %in% colnames(gene_order))
+
+expr <- cnv@expr.data
+
+common_genes <- intersect(
+  rownames(expr),
+  rownames(gene_order)
+)
+
+chr <- as.character(
+  gene_order[common_genes, "chr"]
+)
+
+chromosomes <- paste0("chr", 1:19)
+
+keep <- chr %in% chromosomes
+
+common_genes <- common_genes[keep]
+chr <- chr[keep]
+
+stopifnot(length(common_genes) > 0)
+
+# Chromosome means for all spots, including normal reference.
+# inferCNV expression values are centred around 1.
+
+chr_profiles <- do.call(
+  rbind,
+  lapply(chromosomes, function(ch) {
+
+    genes <- common_genes[chr == ch]
+
+    colMeans(
+      expr[genes, , drop = FALSE],
+      na.rm = TRUE
+    )
+  })
+)
+
+rownames(chr_profiles) <- chromosomes
+
+# Subtract chromosome-specific normal-reference means.
+# This centres normal tissue around zero for each chromosome.
+
+normal_spots <- meta$spot[
+  meta$sample == "Normal_Tissue"
+]
+
+normal_spots <- intersect(
+  normal_spots,
+  colnames(chr_profiles)
+)
+
+stopifnot(length(normal_spots) >= 2)
+
+normal_chr_mean <- rowMeans(
+  chr_profiles[, normal_spots, drop = FALSE]
+)
+
+chr_delta <- sweep(
+  chr_profiles,
+  1,
+  normal_chr_mean,
+  FUN = "-"
+)
+
+cat(
+  "Chromosome profile matrix:",
+  nrow(chr_delta), "chromosomes x",
+  ncol(chr_delta), "spots\n"
+)
+
+# ------------------------------------------------------------------------------
+# 4. Construct leave-one-slide-out tumor reference signatures
+# ------------------------------------------------------------------------------
+
+# Reference spots are CNV-high cluster 6 spots.
+# Each slide is scored against a signature built from the other slides.
+
+reference_spots <- meta_concordance %>%
+  filter(
+    original_cluster6 == "Cluster 6",
+    infercnv_status == "CNV-high"
+  )
+
+reference_signatures <- list()
+
+for (s in tumor_samples) {
+
+  training_spots <- reference_spots %>%
+    filter(sample != s) %>%
+    pull(spot)
+
+  training_spots <- intersect(
+    training_spots,
+    colnames(chr_delta)
+  )
+
+  if (length(training_spots) < 10) {
+    stop("Insufficient training spots for ", s)
+  }
+
+  reference_signatures[[s]] <- rowMeans(
+    chr_delta[, training_spots, drop = FALSE],
+    na.rm = TRUE
+  )
+
+  cat(
+    sample_titles[[s]],
+    "reference spots:",
+    length(training_spots), "\n"
+  )
+}
+
+# ------------------------------------------------------------------------------
+# 5. Calculate per-spot CNV profile concordance
+# ------------------------------------------------------------------------------
+
+# Spearman correlation measures similarity in chromosome patterns,
+# independently of absolute CNV burden.
+
+concordance_results <- lapply(tumor_samples, function(s) {
+
+  spots_s <- meta_concordance$spot[
+    meta_concordance$sample == s
+  ]
+
+  spots_s <- intersect(
+    spots_s,
+    colnames(chr_delta)
+  )
+
+  signature <- reference_signatures[[s]]
+
+  scores <- apply(
+    chr_delta[, spots_s, drop = FALSE],
+    2,
+    function(x) {
+
+      if (
+        any(!is.finite(x)) ||
+        sd(x) == 0 ||
+        sd(signature) == 0
+      ) {
+        return(NA_real_)
+      }
+
+      suppressWarnings(
+        cor(
+          x,
+          signature,
+          method = "spearman"
+        )
+      )
+    }
+  )
+
+  data.frame(
+    spot = spots_s,
+    sample = s,
+    cnv_concordance = as.numeric(scores)
+  )
+})
+
+concordance_results <- bind_rows(
+  concordance_results
+)
+
+meta_concordance <- meta_concordance %>%
+  left_join(
+    concordance_results,
+    by = c("spot", "sample")
+  )
+
+cat(
+  "Concordance scores calculated:",
+  sum(is.finite(meta_concordance$cnv_concordance)),
+  "\n"
+)
+
+write.csv(
+  meta_concordance,
+  file.path(output_dir, "spot_CNV_concordance.csv"),
+  row.names = FALSE
+)
+
+# ------------------------------------------------------------------------------
+# 6. Summarize CNV-high spots inside and outside cluster 6
+# ------------------------------------------------------------------------------
+
+cnv_high <- meta_concordance %>%
+  filter(
+    infercnv_status == "CNV-high",
+    is.finite(cnv_concordance)
+  )
+
+concordance_summary <- cnv_high %>%
+  group_by(sample_label, original_cluster6) %>%
+  summarise(
+    n_spots = n(),
+    median_concordance = median(cnv_concordance),
+    mean_concordance = mean(cnv_concordance),
+    q25 = quantile(cnv_concordance, 0.25),
+    q75 = quantile(cnv_concordance, 0.75),
+    median_burden = median(infercnv_score),
+    .groups = "drop"
+  )
+
+print(concordance_summary)
+
+write.csv(
+  concordance_summary,
+  file.path(output_dir, "CNV_high_concordance_summary.csv"),
+  row.names = FALSE
+)
+
+# ------------------------------------------------------------------------------
+# 7. Violin plot — CNV-high concordance by cluster
+# ------------------------------------------------------------------------------
+
+p_concordance <- ggplot(
+  cnv_high,
+  aes(
+    x = original_cluster6,
+    y = cnv_concordance,
+    fill = original_cluster6
+  )
+) +
+  geom_violin(
+    trim = TRUE,
+    alpha = 0.8
+  ) +
+  geom_boxplot(
+    width = 0.16,
+    outlier.shape = NA,
+    fill = "white"
+  ) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  facet_wrap(
+    ~sample_label,
+    nrow = 1
+  ) +
+  scale_fill_manual(
+    values = group_colors
+  ) +
+  coord_cartesian(ylim = c(-1, 1)) +
+  labs(
+    title = "Chromosome-level CNV profile concordance",
+    subtitle = "CNV-high spots | Leave-one-slide-out cluster 6 signature",
+    x = NULL,
+    y = "Spearman correlation",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "bold")
+  )
+
+save_concordance_plot(
+  p_concordance,
+  "01_CNV_high_profile_concordance",
+  14, 5
+)
+
+# ------------------------------------------------------------------------------
+# 8. Scatter plot — CNV burden versus profile concordance
+# ------------------------------------------------------------------------------
+
+p_scatter <- ggplot(
+  meta_concordance,
+  aes(
+    x = infercnv_score,
+    y = cnv_concordance,
+    color = original_cluster6
+  )
+) +
+  geom_point(
+    alpha = 0.45,
+    size = 0.8
+  ) +
+  facet_wrap(
+    ~sample_label,
+    nrow = 1
+  ) +
+  scale_color_manual(
+    values = group_colors
+  ) +
+  labs(
+    title = "CNV burden versus chromosome-profile concordance",
+    subtitle = "All tumor spots | Independently calculated concordance",
+    x = "inferCNV burden",
+    y = "Spearman correlation",
+    color = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    plot.title = element_text(face = "bold")
+  )
+
+save_concordance_plot(
+  p_scatter,
+  "02_CNV_burden_vs_concordance",
+  14, 5
+)
+
+# ------------------------------------------------------------------------------
+# 9. Spatial maps — chromosome-profile concordance
+# ------------------------------------------------------------------------------
+
+# Create metadata aligned to the Seurat object
+concordance_df <- data.frame(
+  normalref_cnv_concordance = meta_concordance$cnv_concordance,
+  row.names = meta_concordance$spot
+)
+
+# Add metadata using matching spot barcodes
+spatial_10b <- SeuratObject::AddMetaData(
+  object = spatial_10b,
+  metadata = concordance_df
+)
+
+# Verify
+print(
+  summary(spatial_10b$normalref_cnv_concordance)
+)
+
+spatial_plots <- list()
+
+for (s in tumor_samples) {
+
+  cells_s <- meta_concordance$spot[
+    meta_concordance$sample == s
+  ]
+
+  obj <- subset(
+    spatial_10b,
+    cells = cells_s
+  )
+
+  p <- SpatialFeaturePlot(
+    obj,
+    images = image_names[[s]],
+    features = "normalref_cnv_concordance"
+  ) +
+    scale_fill_gradient2(
+      low = "#2166AC",
+      mid = "#F7F7F7",
+      high = "#B2182B",
+      midpoint = 0,
+      limits = c(-1, 1),
+      na.value = "grey80"
+    ) +
+    labs(
+      title = paste(
+        sample_titles[[s]],
+        "— CNV profile concordance"
+      ),
+      fill = "Spearman\ncorrelation"
+    )
+
+  spatial_plots[[s]] <- p
+
+  save_concordance_plot(
+    p,
+    paste0("03_", s, "_spatial_concordance"),
+    7, 7
+  )
+}
+
+save_concordance_plot(
+  wrap_plots(spatial_plots, nrow = 1),
+  "03_spatial_concordance_overview",
+  19, 7
+)
+
+# ------------------------------------------------------------------------------
+# 10. Chromosome-level heatmap — CNV-high spots
+# ------------------------------------------------------------------------------
+
+# Group-average profiles are descriptive and complement the
+# individual-spot correlation analysis.
+
+heatmap_data <- lapply(tumor_samples, function(s) {
+
+  sample_meta <- cnv_high %>%
+    filter(sample == s)
+
+  lapply(
+    c("Cluster 6", "Other clusters"),
+    function(g) {
+
+      selected <- sample_meta$spot[
+        sample_meta$original_cluster6 == g
+      ]
+
+      if (!length(selected)) return(NULL)
+
+      data.frame(
+        sample = sample_titles[[s]],
+        group = g,
+        chromosome = chromosomes,
+        dosage_delta = rowMeans(
+          chr_delta[, selected, drop = FALSE]
+        )
+      )
+    }
+  ) %>%
+    bind_rows()
+}) %>%
+  bind_rows()
+
+heatmap_data$chromosome <- factor(
+  heatmap_data$chromosome,
+  levels = chromosomes
+)
+
+heatmap_data$sample <- factor(
+  heatmap_data$sample,
+  levels = sample_titles[tumor_samples]
+)
+
+heatmap_data$group <- factor(
+  heatmap_data$group,
+  levels = c("Cluster 6", "Other clusters")
+)
+
+write.csv(
+  heatmap_data,
+  file.path(output_dir, "chromosome_CNV_profiles.csv"),
+  row.names = FALSE
+)
+
+lim <- max(
+  abs(heatmap_data$dosage_delta),
+  na.rm = TRUE
+)
+
+if (!is.finite(lim) || lim == 0) lim <- 1e-6
+
+p_heatmap <- ggplot(
+  heatmap_data,
+  aes(
+    x = chromosome,
+    y = group,
+    fill = dosage_delta
+  )
+) +
+  geom_tile(
+    color = "white",
+    linewidth = 0.4
+  ) +
+  facet_grid(
+    sample ~ .,
+    scales = "free_y",
+    space = "free_y"
+  ) +
+  scale_fill_gradient2(
+    low = "#2166AC",
+    mid = "#F7F7F7",
+    high = "#B2182B",
+    midpoint = 0,
+    limits = c(-lim, lim)
+  ) +
+  labs(
+    title = "Chromosome-level CNV profiles of CNV-high spots",
+    subtitle = "Cluster 6 versus other clusters | Shared normal-tissue reference",
+    x = "Chromosome",
+    y = NULL,
+    fill = "CNV dosage\nΔ"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid = element_blank(),
+    plot.title = element_text(face = "bold")
+  )
+
+save_concordance_plot(
+  p_heatmap,
+  "04_chromosome_CNV_profile_heatmap",
+  14, 7
+)
+
+# ------------------------------------------------------------------------------
+# 11. Save analysis objects
+# ------------------------------------------------------------------------------
+
+saveRDS(
+  list(
+    metadata = meta_concordance,
+    chromosome_profiles = chr_delta,
+    reference_signatures = reference_signatures,
+    summary = concordance_summary
+  ),
+  file.path(output_dir, "CNV_concordance_results.rds")
+)
+
+saveRDS(
+  spatial_10b,
+  file.path(
+    output_dir,
+    "spatial_infercnv_concordance_annotated.rds"
+  )
+)
+
+message("CNV profile concordance analysis complete.")
+```
+
+```{r}
+
+# ==============================================================================
+# MODULE 10 — FINAL PUTATIVE MALIGNANT-ENRICHED SPOT ANNOTATION
+# CNV burden | Chromosome concordance | Spatial cluster 6
+# ==============================================================================
+
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(dplyr)
+  library(ggplot2)
+  library(patchwork)
+  library(here)
+})
+
+# ------------------------------------------------------------------------------
+# 1. Settings and output directories
+# ------------------------------------------------------------------------------
+
+normal_sample <- "Normal_Tissue"
+
+tumor_samples <- c(
+  "Niacin_Treatment",
+  "Vehicle_1",
+  "Vehicle_2"
+)
+
+sample_titles <- c(
+  Niacin_Treatment = "Niacin B5",
+  Vehicle_1 = "Vehicle C5",
+  Vehicle_2 = "Vehicle D5"
+)
+
+image_names <- c(
+  Niacin_Treatment = "Niacin2_B5",
+  Vehicle_1 = "Vehicle1_C5",
+  Vehicle_2 = "Vehicle2_D5"
+)
+
+concordance_cutoff <- 0.5
+
+annotation_colors <- c(
+  "Putative malignant-enriched" = "#E85D5A",
+  "CNV-ambiguous" = "#E9AD54",
+  "No strong CNV evidence" = "#619CFF",
+  "Normal reference" = "#66BD83",
+  "Not evaluated" = "#BDBDBD"
+)
+
+output_dir <- here::here(
+  "results", "spatial", "infercnv_normal_reference",
+  "final_annotation"
+)
+
+figure_dir <- here::here(
+  "figures", "spatial", "infercnv_normal_reference",
+  "final_annotation"
+)
+
+object_dir <- here::here(
+  "data", "processed", "spatial",
+  "infercnv_normal_reference"
+)
+
+for (p in c(output_dir, figure_dir, object_dir)) {
+  dir.create(p, recursive = TRUE, showWarnings = FALSE)
+}
+
+save_annotation_plot <- function(
+  p,
+  filename,
+  width = 10,
+  height = 6
+) {
+  print(p)
+
+  ggsave(
+    file.path(figure_dir, paste0(filename, ".png")),
+    plot = p, width = width, height = height,
+    dpi = 600, bg = "white"
+  )
+
+  ggsave(
+    file.path(figure_dir, paste0(filename, ".pdf")),
+    plot = p, width = width, height = height,
+    bg = "white"
+  )
+}
+
+# ------------------------------------------------------------------------------
+# 2. Assemble metadata from existing analyses
+# ------------------------------------------------------------------------------
+
+stopifnot(
+  exists("spatial_10b"),
+  exists("meta_concordance")
+)
+
+meta_final <- spatial_10b@meta.data
+meta_final$spot <- rownames(meta_final)
+
+required_cnv <- c(
+  "normalref_infercnv_score",
+  "normalref_infercnv_threshold"
+)
+
+stopifnot(all(required_cnv %in% names(meta_final)))
+stopifnot(all(c("spot", "cnv_concordance") %in%
+                names(meta_concordance)))
+stopifnot(!anyDuplicated(meta_concordance$spot))
+
+# Match concordance by spot barcode, not row order.
+meta_final$cnv_concordance <- meta_concordance$cnv_concordance[
+  match(meta_final$spot, meta_concordance$spot)
+]
+
+# Original spatial clusters
+cluster_candidates <- c("spatial_cluster", "seurat_clusters")
+cluster_col <- cluster_candidates[
+  cluster_candidates %in% names(meta_final)
+][1]
+
+if (is.na(cluster_col)) {
+  stop("Original spatial cluster column not found.")
+}
+
+# Sample labels
+if (!"sample" %in% names(meta_final)) {
+  if (!exists("meta") ||
+      !all(c("spot", "sample") %in% names(meta))) {
+    stop("Sample metadata not found.")
+  }
+
+  meta_final$sample <- meta$sample[
+    match(meta_final$spot, meta$spot)
+  ]
+}
+
+meta_final$cluster6 <- !is.na(meta_final[[cluster_col]]) &
+  as.character(meta_final[[cluster_col]]) == "6"
+
+meta_final$cnv_high <-
+  meta_final$normalref_infercnv_score >
+  meta_final$normalref_infercnv_threshold
+
+meta_final$concordant <-
+  !is.na(meta_final$cnv_concordance) &
+  meta_final$cnv_concordance >= concordance_cutoff
+
+# ------------------------------------------------------------------------------
+# 3. Final spot classification
+# ------------------------------------------------------------------------------
+
+meta_final$cnv_final_annotation <- "Not evaluated"
+
+is_normal <- !is.na(meta_final$sample) &
+  meta_final$sample == normal_sample
+
+is_tumor <- !is.na(meta_final$sample) &
+  meta_final$sample %in% tumor_samples
+
+evaluated <- is_tumor &
+  is.finite(meta_final$normalref_infercnv_score) &
+  is.finite(meta_final$normalref_infercnv_threshold) &
+  is.finite(meta_final$cnv_concordance) &
+  !is.na(meta_final[[cluster_col]])
+
+malignant_enriched <- evaluated &
+  meta_final$cluster6 &
+  meta_final$cnv_high &
+  meta_final$concordant
+
+ambiguous <- evaluated &
+  !malignant_enriched &
+  (
+    meta_final$cnv_high |
+    meta_final$concordant |
+    meta_final$cluster6
+  )
+
+meta_final$cnv_final_annotation[evaluated] <-
+  "No strong CNV evidence"
+
+meta_final$cnv_final_annotation[ambiguous] <-
+  "CNV-ambiguous"
+
+meta_final$cnv_final_annotation[malignant_enriched] <-
+  "Putative malignant-enriched"
+
+meta_final$cnv_final_annotation[is_normal] <-
+  "Normal reference"
+
+meta_final$cnv_final_annotation <- factor(
+  meta_final$cnv_final_annotation,
+  levels = names(annotation_colors)
+)
+
+cat("\nFinal CNV annotation:\n")
+print(table(
+  meta_final$sample,
+  meta_final$cnv_final_annotation,
+  useNA = "ifany"
+))
+
+# ------------------------------------------------------------------------------
+# 4. Add annotations to the Seurat object
+# ------------------------------------------------------------------------------
+
+# Assign a complete, barcode-aligned metadata table.
+# This avoids named-vector assignment errors.
+
+stopifnot(identical(
+  meta_final$spot,
+  colnames(spatial_10b)
+))
+
+spatial_10b$normalref_cnv_concordance <-
+  meta_final$cnv_concordance
+
+spatial_10b$cnv_final_annotation <-
+  meta_final$cnv_final_annotation
+
+spatial_10b$cnv_putative_malignant <-
+  as.character(meta_final$cnv_final_annotation) ==
+  "Putative malignant-enriched"
+
+# Preserve NA for spots that were not evaluated.
+spatial_10b$cnv_putative_malignant[
+  as.character(meta_final$cnv_final_annotation) ==
+    "Not evaluated"
+] <- NA
+
+# Save metadata
+write.csv(
+  meta_final,
+  file.path(output_dir, "final_CNV_spot_annotations.csv"),
+  row.names = FALSE
+)
+
+# ------------------------------------------------------------------------------
+# 5. Spatial maps of final annotation
+# ------------------------------------------------------------------------------
+
+spatial_annotation_plots <- list()
+
+for (s in tumor_samples) {
+
+  cells_s <- meta_final$spot[
+    !is.na(meta_final$sample) &
+      meta_final$sample == s
+  ]
+
+  obj <- subset(
+    spatial_10b,
+    cells = cells_s
+  )
+
+  p <- SpatialDimPlot(
+    obj,
+    images = image_names[[s]],
+    group.by = "cnv_final_annotation",
+    cols = annotation_colors,
+    pt.size.factor = 1.6
+  ) +
+    labs(
+      title = paste(
+        sample_titles[[s]],
+        "— Final CNV annotation"
+      ),
+      fill = "Classification"
+    ) +
+    guides(
+      fill = guide_legend(
+        title = NULL,
+        override.aes = list(
+          size = 5,
+          alpha = 1
+        ),
+        nrow = 1
+      )
+    ) +
+    theme(
+      plot.title = element_text(
+        size = 13,
+        face = "bold"
+      ),
+      legend.position = "top",
+      legend.direction = "horizontal",
+      legend.text = element_text(size = 12)
+    )
+
+  spatial_annotation_plots[[s]] <- p
+
+  save_annotation_plot(
+    p,
+    paste0("01_", s, "_final_CNV_annotation"),
+    7, 7
+  )
+}
+
+# ------------------------------------------------------------------------------
+# Combine spatial plots with one shared legend
+# ------------------------------------------------------------------------------
+
+p_spatial <- wrap_plots(
+  spatial_annotation_plots,
+  nrow = 1,
+  guides = "collect"
+) &
+  theme(
+    legend.position = "top",
+    legend.text = element_text(size = 12),
+    legend.key.size = grid::unit(0.7, "cm")
+  )
+
+save_annotation_plot(
+  p_spatial,
+  "01_final_CNV_spatial_overview",
+  19, 7
+)
+
+# ------------------------------------------------------------------------------
+# 6. Final annotation composition by slide
+# ------------------------------------------------------------------------------
+
+composition <- meta_final %>%
+  filter(sample %in% tumor_samples) %>%
+  count(sample, cnv_final_annotation, name = "spots") %>%
+  group_by(sample) %>%
+  mutate(percent = 100 * spots / sum(spots)) %>%
+  ungroup() %>%
+  mutate(
+    sample_label = factor(
+      sample_titles[sample],
+      levels = sample_titles[tumor_samples]
+    )
+  )
+
+print(composition)
+
+write.csv(
+  composition,
+  file.path(output_dir, "final_CNV_composition.csv"),
+  row.names = FALSE
+)
+
+p_composition <- ggplot(
+  composition,
+  aes(
+    x = sample_label,
+    y = percent,
+    fill = cnv_final_annotation
+  )
+) +
+  geom_col(width = 0.7, color = "white") +
+  scale_fill_manual(
+    values = annotation_colors,
+    drop = TRUE
+  ) +
+  labs(
+    title = "Final inferCNV spot classification",
+    subtitle = "Conservative integration of burden, concordance and cluster 6",
+    x = NULL,
+    y = "Spots (%)",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "top")
+
+save_annotation_plot(
+  p_composition,
+  "02_final_CNV_composition",
+  10, 6
+)
+
+# ------------------------------------------------------------------------------
+# 7. Diagnostic scatterplot: burden versus concordance
+# ------------------------------------------------------------------------------
+
+plot_meta <- meta_final %>%
+  filter(
+    sample %in% tumor_samples,
+    is.finite(normalref_infercnv_score),
+    is.finite(cnv_concordance)
+  ) %>%
+  mutate(
+    sample_label = factor(
+      sample_titles[sample],
+      levels = sample_titles[tumor_samples]
+    )
+  )
+
+p_diagnostic <- ggplot(
+  plot_meta,
+  aes(
+    x = normalref_infercnv_score,
+    y = cnv_concordance,
+    color = cnv_final_annotation
+  )
+) +
+  geom_point(size = 0.8, alpha = 0.65) +
+  geom_hline(
+    yintercept = concordance_cutoff,
+    linetype = "dashed",
+    color = "grey40"
+  ) +
+  facet_wrap(~sample_label, nrow = 1) +
+  scale_color_manual(values = annotation_colors) +
+  labs(
+    title = "CNV burden and chromosome-profile concordance",
+    subtitle = "Final spot annotations",
+    x = "inferCNV burden",
+    y = "Spearman concordance",
+    color = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "top")
+
+save_annotation_plot(
+  p_diagnostic,
+  "03_final_CNV_diagnostic_scatter",
+  15, 5
+)
+
+# ------------------------------------------------------------------------------
+# 8. UMAP of final CNV annotations
+# ------------------------------------------------------------------------------
+
+p_umap_final <- DimPlot(
+  spatial_10b,
+  reduction = "umap",
+  group.by = "cnv_final_annotation",
+  cols = annotation_colors,
+  pt.size = 0.3,
+  shuffle = TRUE
+) +
+  labs(
+    title = "Final inferCNV spot classification",
+    color = "Classification"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      size = 14,
+      face = "bold"
+    ),
+    legend.position = "right"
+  )
+
+save_annotation_plot(
+  p_umap_final,
+  "04_final_CNV_annotation_UMAP",
+  10, 7
+)
+
+# ------------------------------------------------------------------------------
+# 9. Save final annotated Seurat object
+# ------------------------------------------------------------------------------
+
+saveRDS(
+  spatial_10b,
+  file.path(
+    object_dir,
+    "spatial_infercnv_final_annotated.rds"
+  )
+)
+
+cat(
+  "\nModule 10 complete.\n",
+  "Final spot annotations and Seurat object saved.\n"
+)
+
+
+```
+
+```{r}
+# ==============================================================================
+# Module 10 — Sensitivity analysis: CNV-high concordant spots
+# ==============================================================================
+
+library(dplyr)
+library(ggplot2)
+
+# ------------------------------------------------------------------------------
+# 1. Settings
+# ------------------------------------------------------------------------------
+
+concordance_cutoff <- 0.60
+
+sensitivity_meta <- meta_concordance %>%
+  filter(sample %in% tumor_samples) %>%
+  mutate(
+    region = original_cluster6,
+    high_concordance = !is.na(cnv_concordance) &
+      cnv_concordance >= concordance_cutoff,
+    cnv_high = infercnv_status == "CNV-high",
+    candidate = cnv_high & high_concordance
+  )
+
+# ------------------------------------------------------------------------------
+# 2. Summarize inside versus outside cluster 6
+# ------------------------------------------------------------------------------
+
+sensitivity_summary <- sensitivity_meta %>%
+  group_by(sample, region) %>%
+  summarise(
+    total_spots = n(),
+    cnv_high_spots = sum(cnv_high, na.rm = TRUE),
+    high_concordant = sum(candidate, na.rm = TRUE),
+
+    percent_all = 100 * high_concordant / total_spots,
+
+    percent_cnv_high = if_else(
+      cnv_high_spots > 0,
+      100 * high_concordant / cnv_high_spots,
+      NA_real_
+    ),
+
+    .groups = "drop"
+  )
+
+print(sensitivity_summary)
+
+# ------------------------------------------------------------------------------
+# 3. Plot sensitivity results
+# ------------------------------------------------------------------------------
+
+p_sensitivity <- ggplot(
+  sensitivity_summary,
+  aes(region, percent_all, fill = region)
+) +
+  geom_col(
+    color = "grey25",
+    width = 0.65
+  ) +
+  geom_text(
+    aes(label = paste0(high_concordant, "/", total_spots)),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  facet_wrap(
+    ~ sample,
+    nrow = 1,
+    labeller = as_labeller(sample_titles)
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Cluster 6" = "#F8766D",
+      "Other clusters" = "#619CFF"
+    )
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  labs(
+    title = "CNV-high, concordant spots inside versus outside cluster 6",
+    subtitle = "Normal-reference 99th percentile | Spearman correlation >= 0.60",
+    x = NULL,
+    y = "Percentage of all spots (%)"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold")
+  )
+
+print(p_sensitivity)
+
+# ------------------------------------------------------------------------------
+# 4. Save results
+# ------------------------------------------------------------------------------
+
+ggsave(
+  file.path(figure_dir, "10B_CNV_concordance_sensitivity.pdf"),
+  p_sensitivity,
+  width = 11,
+  height = 5
+)
+
+write.csv(
+  sensitivity_summary,
+  file.path(output_dir, "10B_CNV_concordance_sensitivity.csv"),
+  row.names = FALSE
+)
+
+message(
+  "Module 10 complete: descriptive scores, spatial maps, UMAPs, and chromosome diagnostics saved."
+)
+```

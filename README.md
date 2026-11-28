@@ -1,10 +1,10 @@
 # Reproducible single-cell and spatial transcriptomic analysis of glioblastoma
 
-This repository contains the analysis workflow accompanying a **STAR Protocols** manuscript describing reproducible single-cell RNA-sequencing (scRNA-seq), spatial transcriptomics, cell-type annotation, cell-cell communication, copy-number inference, spatial deconvolution, and external TCGA validation in glioblastoma (GBM).
+This repository contains the analysis workflow accompanying a **STAR Protocols** manuscript describing reproducible single-cell RNA-sequencing (scRNA-seq), spatial transcriptomics, cell-type annotation, cell-cell communication, copy-number inference, spatial deconvolution, and exploratory TCGA-GBM analysis in glioblastoma (GBM).
 
 The workflow was developed to support the computational analyses associated with the study of **PRKCD-associated biology and niacin treatment in glioblastoma**, with an emphasis on reproducibility, modular analysis, and transparent intermediate outputs.
 
-The repository is organized as 14 numbered R Markdown modules comprising sequential and branching analysis workflows.. Individual modules generate checkpoint objects, result tables, and figures that can be inspected independently or used as inputs for subsequent analyses.
+The repository is organized as 14 numbered R Markdown modules comprising sequential and branching analysis workflows. Individual modules generate checkpoint objects, result tables, and figures that can be inspected independently or used as inputs for subsequent analyses.
 
 ---
 
@@ -14,7 +14,7 @@ The analysis is divided into three major components:
 
 1. **Single-cell RNA-seq analysis**
 2. **Spatial transcriptomics analysis**
-3. **TCGA-GBM external validation**
+3. **Exploratory TCGA-GBM analysis**
 
 ### Single-cell RNA-seq workflow
 
@@ -46,10 +46,10 @@ The analysis is divided into three major components:
         ├──────────────► 08 — Spatial cluster differential expression
         │
         ▼
-09 — inferCNV
+09 — Joint normal-reference inferCNV
         │
         ▼
-10 — Cancer-spot classification
+10 — CNV burden, concordance, and putative malignant-enriched classification
         │
         ▼
 11 — Spatial SingleR annotation
@@ -63,10 +63,10 @@ The analysis is divided into three major components:
                             reference
 ```
 
-### External validation
+### Exploratory TCGA-GBM analysis
 
 ```text
-14 — TCGA-GBM validation
+14 — Exploratory TCGA-GBM PRKCD analysis
 ```
 
 ---
@@ -83,12 +83,12 @@ The analysis is divided into three major components:
 | 06     | Spatial assembly and QC              | Raw Visium data        | QC-filtered spatial Seurat object     |
 | 07     | Spatial normalization and clustering | Module 06              | Processed spatial Seurat object       |
 | 08     | Spatial cluster DEA                  | Module 07              | Spatial cluster marker results        |
-| 09     | Spatial inferCNV                     | Module 07              | inferCNV results                      |
-| 10     | Cancer-spot classification           | Module 09              | CNV-annotated spatial Seurat object   |
-| 11     | Spatial SingleR                      | Module 10              | Cell-type-annotated spatial object    |
+| 09 | Joint normal-reference inferCNV | Module 07 | Joint inferCNV results and spot metadata |
+| 10 | CNV burden, concordance, and putative malignant-enriched classification | Modules 07 and 09 | CNV-annotated spatial Seurat object |
+| 11 | Spatial SingleR | Module 10 | Composite spot annotations |
 | 12     | Spatial CellChat                     | Module 11              | Spatial communication results         |
-| 13     | CARD deconvolution                   | Modules 04 and 11      | Module 04 scRNA-seq reference + Module 11 spatial object  |
-| 14     | TCGA-GBM validation                  | TCGA-GBM               | External validation results           |
+| 13 | CARD deconvolution | Modules 04 and 11 | Estimated spot-level cell-type proportions |
+| 14 | Exploratory TCGA-GBM PRKCD analysis | TCGA-GBM | Exploratory expression, pathway, immune, and survival results |
 
 ---
 
@@ -100,25 +100,26 @@ The repository uses project-relative paths through the R package `here`. Analyse
 STAR_Protocols_GBM/
 │
 ├── README.md
+├── MANIFEST.txt
 ├── LICENSE
 ├── .gitignore
 ├── renv.lock
 │
 ├── scripts/
-│   ├── 01_seurat_assembly.Rmd
-│   ├── 02_seurat_qc_filtering.Rmd
-│   ├── 03_seurat_normalization_clustering_dea.Rmd
-│   ├── 04_seurat_singleR.Rmd
-│   ├── 05_seurat_cellchat.Rmd
+│   ├── 01_single_cell_assembly.Rmd
+│   ├── 02_single_cell_qc_filtering.Rmd
+│   ├── 03_single_cell_normalization_n_dea.Rmd
+│   ├── 04_single_cell_singleR.Rmd
+│   ├── 05_single_cell_cellchat.Rmd
 │   ├── 06_spatial_assembly_qc.Rmd
 │   ├── 07_spatial_normalization_clustering.Rmd
 │   ├── 08_spatial_cluster_dea.Rmd
-│   ├── 09_spatial_infercnv.Rmd
-│   ├── 10_spatial_cancer_spots.Rmd
+│   ├── 09_spatial_infercnv_normal_ref.Rmd
+│   ├── 10_spatial_infercnv_analysis.Rmd
 │   ├── 11_spatial_singleR.Rmd
 │   ├── 12_spatial_cellchat.Rmd
 │   ├── 13_spatial_card_deconv.Rmd
-│   └── 14_tcga_validation.Rmd
+│   └── 14_tcga_gbm_prkcd_exp_analysis.Rmd
 │
 ├── data/
 │   ├── README.md
@@ -142,7 +143,16 @@ STAR_Protocols_GBM/
 │   ├── spatial/
 │   └── bulk/
 │
-├── STAR_Protocols_GBM.Rproj
+├── reference/
+│   └── mouse_GRCm38_genome_infercnv.txt
+│
+├── environment/
+│   ├── sessionInfo.txt
+│   └── system_requirements.txt
+│
+├── renv/
+│
+└── STAR_Protocols_GBM.Rproj
 ```
 
 Some directories are created automatically by individual analysis modules when required.
@@ -191,7 +201,7 @@ The expected directory organization and filenames are documented within Module 0
 
 ## TCGA-GBM
 
-Human glioblastoma validation is performed using **TCGA-GBM** bulk transcriptomic and clinical data.
+Exploratory analysis of human glioblastoma is performed using **TCGA-GBM** bulk transcriptomic and clinical data.
 
 Module 14 retrieves the required TCGA datasets through `UCSCXenaTools` and stores downloaded data within the repository data structure.
 
@@ -267,7 +277,14 @@ Users should run renv::status() after restoration to confirm that the project li
 
 # Running the workflow
 
-Clone the repository and open STAR_Protocols_GBM.Rproj in RStudio. This ensures that the repository root is used as the working project directory.
+Clone the repository:
+
+```bash
+git clone https://github.com/r95m/STAR_Protocols_GBM.git
+cd STAR_Protocols_GBM
+```
+
+Open `STAR_Protocols_GBM.Rproj` in RStudio. This ensures that the repository root is used as the working project directory.
 
 Because paths are constructed using `here::here()`, users should not need to modify machine-specific paths.
 
@@ -285,7 +302,7 @@ Not every module is strictly dependent on the immediately preceding module. For 
 * Module 08 performs cluster-level spatial differential expression from the processed spatial object.
 * Module 09 begins the inferCNV branch from the processed spatial dataset.
 * Module 13 combines the annotated scRNA-seq reference with the spatial dataset for CARD deconvolution.
-* Module 14 represents an independent TCGA-GBM validation workflow.
+* Module 14 represents an separate exploratory TCGA-GBM workflow.
 
 Each R Markdown file contains a detailed header specifying its purpose, required input files, generated outputs, and important analysis notes.
 
@@ -333,7 +350,7 @@ The single-cell workflow includes:
 * marker-based annotation assessment
 * CellChat communication inference
 
-The annotated scRNA-seq dataset also serves as the reference for CARD spatial deconvolution.
+The annotated scRNA-seq dataset also serves as the reference for CARD spatial deconvolution. No malignant-cell population was confidently identified in the retained annotated dataset; it therefore does not provide a validated malignant-cell reference.
 
 ---
 
@@ -348,10 +365,10 @@ The spatial workflow includes:
 * Harmony-based integration
 * graph-based clustering
 * spatial cluster differential expression
-* inferCNV analysis
-* CNV-burden estimation
-* malignant-enriched spot classification
-* SingleR spot annotation
+* joint inferCNV analysis using Normal_Tissue as the shared reference and all spots from the three tumor-bearing slides as observations
+* CNV-burden estimation and chromosome-level concordance analysis
+* composite putative malignant-enriched spot classification and concordance sensitivity analysis
+* SingleR spot annotation integrated with inferCNV-supported classifications
 * CellChat communication inference
 * CARD cell-type deconvolution
 
@@ -359,9 +376,9 @@ Raw count data are retained where required by downstream methods.
 
 ---
 
-## TCGA validation
+## Exploratory TCGA-GBM analysis
 
-The TCGA-GBM workflow provides independent human validation of PRKCD-associated molecular patterns.
+The TCGA-GBM workflow explores PRKCD-associated molecular and clinical patterns in human glioblastoma. It does not independently validate the mouse spatial classifications or treatment effects.
 
 Analyses include:
 
@@ -390,17 +407,19 @@ For spatial transcriptomics, Visium spots may contain multiple cells. Spatial Si
 
 inferCNV detects large-scale expression patterns consistent with copy-number alterations.
 
-The resulting CNV burden and malignant-enriched classifications should not be interpreted as direct DNA-based confirmation of genomic copy-number state.
+Module 09 uses raw Spatial counts and a shared Normal_Tissue reference, which has not been independently verified as uniformly diploid. Module 10 defines CNV-high spots using the 99th percentile of normal-reference burden and calculates Spearman concordance with leave-one-slide-out chromosome-level signatures derived from CNV-high cluster 6 spots in the other tumor slides. Putative malignant-enriched spots must belong to pre-existing cluster 6, exceed the CNV-burden threshold, and have concordance ≥ 0.50. A stricter concordance threshold of ≥ 0.60 is evaluated within and outside cluster 6.
+
+Cluster 6 was selected based on cancer-associated differential expression and visual overlap with apparent tumor regions. Because the signatures and final classification depend on cluster 6, potentially malignant spots outside this cluster cannot receive the putative malignant-enriched label. Cross-slide concordance is not independent validation of malignant identity. Reference composition, transcriptional state, and mixed-cell spots may influence inferred CNV patterns. These classifications are not direct DNA-based confirmation of copy-number state or definitive malignant-cell identity.
 
 ### CARD
 
-CARD estimates cell-type proportions within spatial transcriptomic spots using a single-cell reference. These proportions are model-based deconvolution estimates rather than direct measurements of cellular abundance.
+CARD estimates cell-type proportions within spatial transcriptomic spots using a single-cell reference. These proportions are model-based deconvolution estimates rather than direct measurements of cellular abundance. Because the single-cell reference lacks a validated malignant-cell population, CARD cannot reliably quantify malignant-cell fractions or independently validate inferCNV-derived malignant enrichment.
 
 ### CellChat
 
 CellChat identifies candidate ligand-receptor communication relationships based on gene-expression patterns.
 
-Predicted interactions should not be interpreted as direct evidence of physical interaction or causal signaling between cell populations.
+Predicted interactions should not be interpreted as direct evidence of physical interaction or causal signaling between cell populations. The spatial CellChat workflow does not explicitly model spatial distance.
 
 ---
 
@@ -429,6 +448,10 @@ If you use this workflow, please cite the accompanying STAR Protocols article.
 
 **STAR Protocols citation:**
 *To be added upon publication.*
+
+**Archived software release (Zenodo):**
+
+*Version-specific DOI to be added after the final GitHub release is archived.*
 
 The workflow builds upon the associated glioblastoma study:
 

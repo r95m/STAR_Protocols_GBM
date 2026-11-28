@@ -1,33 +1,24 @@
 ---
-title: "Module 14: TCGA-GBM validation of PRKCD-associated biology"
+title: "Module 14: Exploratory analysis of PRKCD in TCGA-GBM"
 output: html_document
 date: "2026-08-12"
 ---
 
 ```{r}
 #==============================================================================
-# MODULE 14 — BULK RNA-SEQ VALIDATION — TCGA
+# MODULE 14 — EXPLORATORY ANALYSIS OF PRKCD IN HUMAN TCGA-GBM
 #==============================================================================
 #
 # Purpose:
-#   Validate a candidate gene identified from single-cell and spatial analyses
-#   using TCGA bulk RNA-seq data obtained through UCSC Xena.
+#   Explore whether PRKCD-associated transcriptional and
+#   microenvironmental patterns identified in the mouse GBM
+#   model are also observed in human TCGA-GBM tumors.
 #
-# Analyses:
-#   1. Download TCGA RNA-seq and survival data
-#   2. Retain primary tumor samples
-#   3. Define target-gene high and low tumors
-#   4. Differential expression analysis
-#   5. Volcano plot and DEG heatmap
-#   6. Hallmark GSEA
-#   7. ESTIMATE tumor-microenvironment analysis
-#   8. Target-gene high vs low ESTIMATE comparisons
-#   9. Target-gene correlations with ESTIMATE scores
-#  10. Overall survival analysis
+#   Evaluate exploratory associations between PRKCD
+#   expression and overall survival.
 #
-# Main settings:
-#   tcga_project <- "GBM"
-#   target_gene  <- "PRKCD"
+#   These analyses provide cross-species biological context
+#   rather than independent experimental validation.
 #
 #==============================================================================
 
@@ -38,23 +29,17 @@ date: "2026-08-12"
 
 library(UCSCXenaTools)
 library(here)
-
 library(dplyr)
 library(tidyr)
 library(tibble)
 library(readr)
-
 library(limma)
-
 library(ggplot2)
 library(ggrepel)
 library(pheatmap)
-
 library(fgsea)
 library(msigdbr)
-
 library(immunedeconv)
-
 library(survival)
 library(survminer)
 
@@ -116,7 +101,7 @@ processed_data_directory <- here::here(
 
 results_directory <- here::here(
   "results",
-  "bulk",
+  "tcga_exploratory",
   tcga_project,
   target_gene
 )
@@ -148,7 +133,7 @@ survival_results_directory <- file.path(
 
 figures_directory <- here::here(
   "figures",
-  "bulk",
+  "tcga_exploratory",
   tcga_project,
   target_gene
 )
@@ -214,6 +199,8 @@ save_ggplot <- function(
   width = 8,
   height = 6
 ) {
+  print(plot_object)
+
   ggsave(
     filename = paste0(filename, ".png"),
     plot = plot_object,
@@ -789,10 +776,7 @@ volcano_plot <- ggplot(
     base_size = 12
   )
 
-print(
-  volcano_plot
-)
-
+# Save volcano plot
 save_ggplot(
   volcano_plot,
   file.path(
@@ -805,6 +789,9 @@ save_ggplot(
   width = 8,
   height = 7
 )
+
+# Display volcano plot once
+print(volcano_plot)
 
 
 #==============================================================================
@@ -826,6 +813,7 @@ heatmap_genes <- dea_results %>%
   )
 
 if (length(heatmap_genes) > 1) {
+
   heatmap_matrix <- expression_primary[
     heatmap_genes,
     ,
@@ -851,22 +839,60 @@ if (length(heatmap_genes) > 1) {
     )
   )
 
-  pheatmap::pheatmap(
+  #--------------------------------------------------------------------------
+  # Create heatmap
+  #--------------------------------------------------------------------------
+
+  heatmap_plot <- pheatmap::pheatmap(
     heatmap_matrix,
     annotation_col = heatmap_annotation,
     annotation_colors = heatmap_colors,
     show_colnames = FALSE,
     border_color = NA,
     scale = "none",
-    filename = file.path(
-      dea_figure_directory,
-      paste0(
-        analysis_prefix,
-        "_DEA_heatmap.png"
-      )
-    ),
-    width = 9,
-    height = 8
+    silent = TRUE
+  )
+
+  #--------------------------------------------------------------------------
+  # Print heatmap
+  #--------------------------------------------------------------------------
+
+  grid::grid.newpage()
+
+  grid::grid.draw(
+    heatmap_plot$gtable
+  )
+
+  #--------------------------------------------------------------------------
+  # Save heatmap
+  #--------------------------------------------------------------------------
+
+  heatmap_file <- file.path(
+    dea_figure_directory,
+    paste0(
+      analysis_prefix,
+      "_DEA_heatmap.png"
+    )
+  )
+
+  grDevices::png(
+    filename = heatmap_file,
+    width = 2700,
+    height = 2400,
+    res = 300
+  )
+
+  grid::grid.newpage()
+
+  grid::grid.draw(
+    heatmap_plot$gtable
+  )
+
+  grDevices::dev.off()
+
+  message(
+    "Heatmap saved to: ",
+    heatmap_file
   )
 }
 
@@ -1032,10 +1058,6 @@ if (nrow(hallmark_plot_data) > 0) {
     theme_classic(
       base_size = 11
     )
-
-  print(
-    hallmark_plot
-  )
 
   save_ggplot(
     hallmark_plot,
@@ -1227,10 +1249,6 @@ estimate_boxplot <- ggplot(
     legend.position = "top"
   )
 
-print(
-  estimate_boxplot
-)
-
 save_ggplot(
   estimate_boxplot,
   file.path(
@@ -1353,10 +1371,6 @@ estimate_correlation_plot <- ggplot(
   theme_classic(
     base_size = 11
   )
-
-print(
-  estimate_correlation_plot
-)
 
 save_ggplot(
   estimate_correlation_plot,
@@ -1695,10 +1709,10 @@ print(
 
 
 #==============================================================================
-# 33. Save validation results
+# 33. Save exploratory results
 #==============================================================================
 
-bulk_validation_results <- list(
+tcga_exploratory_results <- list(
   settings = list(
     tcga_project = tcga_project,
     target_gene = target_gene,
@@ -1728,12 +1742,12 @@ bulk_validation_results <- list(
 )
 
 saveRDS(
-  bulk_validation_results,
+  tcga_exploratory_results,
   file.path(
     processed_data_directory,
     paste0(
       analysis_prefix,
-      "_bulk_validation_results.rds"
+      "_tcga_exploratory_results.rds"
     )
   )
 )
@@ -1744,7 +1758,7 @@ message(
   tcga_project,
   " ",
   target_gene,
-  " validation complete."
+  " exploratory analysis complete."
 )
 ```
 

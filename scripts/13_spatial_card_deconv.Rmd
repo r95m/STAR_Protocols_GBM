@@ -159,9 +159,11 @@ reference_file <- file.path(
   "GSE298688_SingleR_annotated_seurat.rds"
 )
 
-spatial_file <- file.path(
-  spatial_directory,
-  "spatial_tumor_final_infercnv_singleR.rds"
+spatial_file <- here::here(
+  "results",
+  "spatial",
+  "singleR",
+  "spatial_singleR_infercnv_integrated.rds"
 )
 
 CARD_results_file <- file.path(
