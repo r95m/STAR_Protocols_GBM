@@ -480,3 +480,5 @@ This repository accompanies an analysis workflow prepared for **STAR Protocols**
 
 The code is organized into modular, reproducible analysis steps to facilitate inspection, reuse, and adaptation to related single-cell and spatial transcriptomic studies.
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24635009.svg)](https://doi.org/10.5281/zenodo.24635009)
+
