@@ -114,7 +114,7 @@ STAR_Protocols_GBM/
 │   ├── 06_spatial_assembly_qc.Rmd
 │   ├── 07_spatial_normalization_clustering.Rmd
 │   ├── 08_spatial_cluster_dea.Rmd
-│   ├── 09_spatial_infercnv_normal_ref.Rmd
+│   ├── 09_spatial_infercnv_normal_reference.Rmd
 │   ├── 10_spatial_infercnv_analysis.Rmd
 │   ├── 11_spatial_singleR.Rmd
 │   ├── 12_spatial_cellchat.Rmd

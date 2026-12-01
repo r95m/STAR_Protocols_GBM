@@ -927,3 +927,140 @@ message(
 )
 ```
 
+```{r}
+#==============================================================================
+# Supplementary Figure S1B — Proliferation and glioma-associated markers
+#==============================================================================
+
+#------------------------------------------------------------------------------
+# 1. Define marker genes
+#------------------------------------------------------------------------------
+
+cancer_markers <- c(
+  "Top2a",
+  "Mki67",
+  "Cdk1",
+  "Ube2c",
+  "Myc",
+  "Pdgfra",
+  "Olig2",
+  "Sox2"
+)
+
+# Check gene availability
+available_markers <- intersect(
+  cancer_markers,
+  rownames(spatial_object[["SCT"]])
+)
+
+missing_markers <- setdiff(
+  cancer_markers,
+  available_markers
+)
+
+print(available_markers)
+print(missing_markers)
+
+stopifnot(length(available_markers) > 0)
+
+#------------------------------------------------------------------------------
+# 2. Generate marker DotPlot
+#------------------------------------------------------------------------------
+
+p_s1b <- Seurat::DotPlot(
+  object = spatial_object,
+  features = available_markers,
+  assay = "SCT",
+  group.by = "spatial_cluster",
+  cols = c("grey90", "#B2182B"),
+  dot.scale = 7,
+  scale = TRUE
+) +
+  scale_y_discrete(
+    limits = rev(
+      as.character(
+        sort(
+          unique(
+            as.numeric(
+              as.character(spatial_object$spatial_cluster)
+            )
+          )
+        )
+      )
+    )
+  ) +
+  labs(
+    title = "Proliferation and glioma-associated markers",
+    x = NULL,
+    y = "Spatial cluster",
+    color = "Average expression\n(scaled)",
+    size = "Percent expressed"
+  ) +
+  theme_classic(base_size = 14) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      hjust = 0.5
+    ),
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      face = "italic",
+      color = "black"
+    ),
+    axis.text.y = element_text(
+      color = "black"
+    ),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10)
+  )
+
+print(p_s1b)
+
+#------------------------------------------------------------------------------
+# 3. Save supplementary figure
+#------------------------------------------------------------------------------
+
+supp_dir <- here::here(
+  "figures", "spatial", "supplementary"
+)
+
+dir.create(
+  supp_dir,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1B_cancer_marker_dotplot.pdf"
+  ),
+  plot = p_s1b,
+  width = 8,
+  height = 6
+)
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1B_cancer_marker_dotplot.png"
+  ),
+  plot = p_s1b,
+  width = 8,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+
+# Save underlying expression summary
+write.csv(
+  p_s1b$data,
+  file.path(
+    supp_dir,
+    "Figure_S1B_cancer_marker_expression.csv"
+  ),
+  row.names = FALSE
+)
+```
+

@@ -27,10 +27,10 @@ tumor_samples <- c(
 )
 all_samples <- c(normal_sample, tumor_samples)
 sample_titles <- c(
-  Normal_Tissue = "Normal tissue",
-  Niacin_Treatment = "Niacin B5",
-  Vehicle_1 = "Vehicle C5",
-  Vehicle_2 = "Vehicle D5"
+  Normal_Tissue = "Normal_Tissue",
+  Niacin_Treatment = "Niacin_Treatment",
+  Vehicle_1 = "Vehicle_1",
+  Vehicle_2 = "Vehicle_2"
 )
 image_names <- c(
   Niacin_Treatment = "Niacin2_B5",
@@ -356,8 +356,8 @@ if ("umap" %in% Reductions(spatial_10b)) {
       title = "Reference-standardized inferCNV burden",
       color = "Z-score"
     ) +
-    theme_classic(
-      base_size = 13,
+    theme_classic(base_size = 13) +
+    theme(
       strip.text = element_text(face = "bold"),
       plot.title = element_text(face = "bold")
     )
@@ -980,9 +980,9 @@ tumor_samples <- c(
 )
 
 sample_titles <- c(
-  Niacin_Treatment = "Niacin B5",
-  Vehicle_1 = "Vehicle C5",
-  Vehicle_2 = "Vehicle D5"
+  Niacin_Treatment = "Niacin_Treatment",
+  Vehicle_1 = "Vehicle_1",
+  Vehicle_2 = "Vehicle_2"
 )
 
 image_names <- c(
@@ -1620,9 +1620,9 @@ tumor_samples <- c(
 )
 
 sample_titles <- c(
-  Niacin_Treatment = "Niacin B5",
-  Vehicle_1 = "Vehicle C5",
-  Vehicle_2 = "Vehicle D5"
+  Niacin_Treatment = "Niacin_Treatment",
+  Vehicle_1 = "Vehicle_1",
+  Vehicle_2 = "Vehicle_2"
 )
 
 image_names <- c(
@@ -2182,3 +2182,302 @@ message(
   "Module 10 complete: descriptive scores, spatial maps, UMAPs, and chromosome diagnostics saved."
 )
 ```
+
+
+```{r}
+# ==============================================================================
+# Supplementary Figure S1A — Spatial localization of cluster 6
+# ==============================================================================
+
+library(Seurat)
+library(ggplot2)
+library(patchwork)
+
+# ------------------------------------------------------------------------------
+# 1. Output directory
+# ------------------------------------------------------------------------------
+
+supp_dir <- here::here(
+  "figures", "spatial", "supplementary"
+)
+
+dir.create(
+  supp_dir,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# ------------------------------------------------------------------------------
+# 2. Define spatial samples
+# ------------------------------------------------------------------------------
+
+tumor_samples <- c(
+  "Niacin_Treatment",
+  "Vehicle_1",
+  "Vehicle_2"
+)
+
+image_names <- c(
+  Niacin_Treatment = "Niacin2_B5",
+  Vehicle_1 = "Vehicle1_C5",
+  Vehicle_2 = "Vehicle2_D5"
+)
+
+# ------------------------------------------------------------------------------
+# 3. Identify original spatial cluster 6
+# ------------------------------------------------------------------------------
+
+cluster_candidates <- c(
+  "spatial_cluster",
+  "seurat_clusters"
+)
+
+cluster_col <- cluster_candidates[
+  cluster_candidates %in% colnames(spatial_10b@meta.data)
+][1]
+
+stopifnot(!is.na(cluster_col))
+
+meta_s1 <- spatial_10b@meta.data
+
+# Identify cluster 6 spots
+cluster6_cells <- rownames(meta_s1)[
+  which(as.character(meta_s1[[cluster_col]]) == "6")
+]
+
+# Print cluster 6 spot counts by sample
+print(
+  table(meta_s1[cluster6_cells, "sample"])
+)
+
+# ------------------------------------------------------------------------------
+# 4. Generate spatial plots
+# ------------------------------------------------------------------------------
+
+cluster6_plots <- list()
+
+for (s in tumor_samples) {
+
+  cells_s <- rownames(meta_s1)[
+    which(meta_s1$sample == s)
+  ]
+
+  obj <- subset(
+    spatial_10b,
+    cells = cells_s
+  )
+
+  obj$cluster6_highlight <- factor(
+    ifelse(
+      colnames(obj) %in% cluster6_cells,
+      "Cluster 6",
+      "Other clusters"
+    ),
+    levels = c("Other clusters", "Cluster 6")
+  )
+
+  p <- SpatialDimPlot(
+    obj,
+    images = image_names[[s]],
+    group.by = "cluster6_highlight",
+    cols = c(
+      "Other clusters" = "#FFFFFF00",
+      "Cluster 6" = "#D73027"
+    ),
+    pt.size.factor = 1.6,
+    stroke = 0
+  ) +
+    labs(title = s) +
+    scale_fill_manual(
+  values = c(
+    "Cluster 6" = "#D73027",
+    "Other clusters" = "#FFFFFF"
+  ),
+  breaks = c("Cluster 6", "Other clusters"),
+  drop = FALSE,
+  guide = guide_legend(
+    override.aes = list(
+      shape = 21,
+      colour = "grey40",
+      size = 4,
+      alpha = 1
+    )
+  )
+) +
+    theme(
+  plot.title = element_text(
+    size = 18,
+    face = "bold",
+    hjust = 0.5
+  ),
+  legend.position = "bottom",
+  legend.title = element_blank(),
+  legend.text = element_text(size = 14)
+)
+
+  cluster6_plots[[s]] <- p
+
+  print(p)
+}
+
+# ------------------------------------------------------------------------------
+# 5. Combine spatial plots
+# ------------------------------------------------------------------------------
+
+p_s1a <- wrap_plots(
+  cluster6_plots,
+  ncol = 3,
+  guides = "collect"
+) &
+  theme(
+    legend.position = "bottom",
+    legend.title = element_blank()
+  )
+
+print(p_s1a)
+
+# ------------------------------------------------------------------------------
+# 6. Save supplementary panel
+# ------------------------------------------------------------------------------
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1A_cluster6_spatial.pdf"
+  ),
+  plot = p_s1a,
+  width = 15,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1A_cluster6_spatial.png"
+  ),
+  plot = p_s1a,
+  width = 15,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+```{r}
+# ==============================================================================
+# Supplementary Figure S1C — CNV-high spots in normal tissue
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Subset normal tissue
+# ------------------------------------------------------------------------------
+
+normal_cells <- rownames(spatial_10b@meta.data)[
+  which(spatial_10b$sample == "Normal_Tissue")
+]
+
+normal_obj <- subset(
+  spatial_10b,
+  cells = normal_cells
+)
+
+# ------------------------------------------------------------------------------
+# 2. Verify original CNV classifications
+# ------------------------------------------------------------------------------
+
+print(
+  table(normal_obj$normalref_infercnv_status)
+)
+
+n_cnv_high <- sum(
+  normal_obj$normalref_infercnv_status == "CNV-high",
+  na.rm = TRUE
+)
+
+cat("Total normal tissue spots:", ncol(normal_obj), "\n")
+cat("CNV-high spots:", n_cnv_high, "\n")
+cat(
+  "Percentage CNV-high:",
+  round(100 * n_cnv_high / ncol(normal_obj), 2),
+  "%\n"
+)
+
+# Verify expected number of CNV-high spots
+stopifnot(n_cnv_high == 36)
+
+# Set classification order
+normal_obj$cnv_highlight <- factor(
+  normal_obj$normalref_infercnv_status,
+  levels = c("CNV-low", "CNV-high")
+)
+
+# ------------------------------------------------------------------------------
+# 3. Generate spatial plot
+# ------------------------------------------------------------------------------
+
+p_s1c <- SpatialDimPlot(
+  normal_obj,
+  images = "Naive_A9",
+  group.by = "cnv_highlight",
+  pt.size.factor = 1.6,
+  stroke = 0
+) +
+  labs(title = "Normal_Tissue") +
+  scale_fill_manual(
+    values = c(
+      "CNV-high" = "#D73027",
+      "CNV-low" = "#FFFFFF"
+    ),
+    breaks = c("CNV-high", "CNV-low"),
+    drop = FALSE,
+    guide = guide_legend(
+      override.aes = list(
+        shape = 21,
+        colour = "grey40",
+        size = 4,
+        alpha = 1
+      )
+    )
+  ) +
+  theme(
+    plot.title = element_text(
+      size = 18,
+      face = "bold",
+      hjust = 0.5
+    ),
+    legend.position = "bottom",
+    legend.title = element_blank(),
+    legend.text = element_text(size = 14)
+  )
+
+print(p_s1c)
+
+# ------------------------------------------------------------------------------
+# 4. Save supplementary panel
+# ------------------------------------------------------------------------------
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1C_normal_tissue_CNV_high.pdf"
+  ),
+  plot = p_s1c,
+  width = 5,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  filename = file.path(
+    supp_dir,
+    "Figure_S1C_normal_tissue_CNV_high.png"
+  ),
+  plot = p_s1c,
+  width = 5,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+
